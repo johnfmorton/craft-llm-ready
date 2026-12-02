@@ -506,6 +506,32 @@ class LlmReady extends Plugin
     }
 
     /**
+     * Whether the current visitor may see the front end, by the same rules
+     * Craft applies to site controllers: the system is live, the request has
+     * a valid site token, or the user may access the site while it's offline.
+     *
+     * On Craft 6 the system is offline while Laravel is in maintenance mode,
+     * and Craft's own middleware applies these rules to every Craft route
+     * before plugin code runs. A request that gets here was let in, so it
+     * isn't checked again (and the deprecated `getIsLive()` isn't called).
+     */
+    private function canAccessSite(): bool
+    {
+        if (self::isCraft6() || Craft::$app->getIsLive()) {
+            return true;
+        }
+
+        $request = Craft::$app->getRequest();
+        if ($request instanceof \craft\web\Request && $request->hasValidSiteToken()) {
+            return true;
+        }
+
+        $user = Craft::$app->getUser();
+
+        return !$user->getIsGuest() && $user->checkPermission('accessSiteWhenSystemIsOff');
+    }
+
+    /**
      * Stop an in-Craft page cache from storing the Markdown response that was
      * just built for the canonical URL.
      *
@@ -524,27 +550,6 @@ class LlmReady extends Plugin
      * never reads. The `.md` URLs and `/llms.txt` are deliberately left
      * cacheable: each is its own URL with a single representation.
      */
-    /**
-     * Whether the current visitor may see the front end, by the same rules
-     * Craft applies to site controllers: the system is live, the request has
-     * a valid site token, or the user may access the site while it's offline.
-     */
-    private function canAccessSite(): bool
-    {
-        if (Craft::$app->getIsLive()) {
-            return true;
-        }
-
-        $request = Craft::$app->getRequest();
-        if ($request instanceof \craft\web\Request && $request->hasValidSiteToken()) {
-            return true;
-        }
-
-        $user = Craft::$app->getUser();
-
-        return !$user->getIsGuest() && $user->checkPermission('accessSiteWhenSystemIsOff');
-    }
-
     private function preventPageCaching(): void
     {
         $blitzClass = '\putyourlightson\blitz\Blitz';
@@ -642,6 +647,18 @@ class LlmReady extends Plugin
                     ? rtrim($urlPath, '/') . '/llms.txt'
                     : rtrim($urlPath, '/') . '.md')
                     . ($urlQuery !== null ? '?' . $urlQuery : '');
+
+                // The `.md` URL only serves a preview with its token. Craft 5
+                // keeps the token in a preview's URLs; Craft 6 doesn't.
+                if ($isPreview) {
+                    $tokenParam = Craft::$app->getConfig()->getGeneral()->tokenParam;
+                    $token = $request->getToken();
+                    parse_str((string) $urlQuery, $queryParams);
+                    if ($token !== null && !isset($queryParams[$tokenParam])) {
+                        $alternateUrl .= ($urlQuery !== null ? '&' : '?')
+                            . http_build_query([$tokenParam => $token]);
+                    }
+                }
 
                 if ($settings->autoInjectDiscoveryTag) {
                     Craft::$app->getView()->registerLinkTag([

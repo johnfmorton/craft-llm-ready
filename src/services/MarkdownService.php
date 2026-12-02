@@ -133,7 +133,18 @@ class MarkdownService extends Component
         }
 
         $route = $request->getTokenRoute();
-        if (!is_array($route) || ($route[0] ?? null) !== 'preview/preview') {
+        if (!is_array($route) || !is_string($route[0] ?? null)) {
+            return false;
+        }
+
+        // Craft 5 names the preview route `preview/preview`; Craft 6 uses its
+        // action URI, `/actions/preview/preview` (with the action trigger).
+        $name = ltrim($route[0], '/');
+        $actionTrigger = trim((string) Craft::$app->getConfig()->getGeneral()->actionTrigger, '/');
+        if ($actionTrigger !== '' && str_starts_with($name, "{$actionTrigger}/")) {
+            $name = substr($name, strlen($actionTrigger) + 1);
+        }
+        if ($name !== 'preview/preview') {
             return false;
         }
 
@@ -337,7 +348,7 @@ class MarkdownService extends Component
             // or a redirect. Give the visitor that answer, as the HTML page
             // does. Twig wraps it in a RuntimeError, so look down the chain.
             for ($previous = $e; $previous !== null; $previous = $previous->getPrevious()) {
-                if ($previous instanceof HttpException || $previous instanceof ExitException) {
+                if (self::isTemplateResponse($previous)) {
                     throw $previous;
                 }
             }
@@ -353,6 +364,33 @@ class MarkdownService extends Component
 
         // Convert HTML to Markdown
         return $this->htmlToMarkdown($contentHtml);
+    }
+
+    /**
+     * Exceptions a template throws to answer the request itself, rather than
+     * because it failed. Craft 5 uses Yii's; Craft 6 uses Laravel's (`abort()`,
+     * `Gate::authorize()`, `throwResponse()`) and its own bare `{% exit %}`.
+     * Craft 5 doesn't have the Laravel classes, so they're named as strings.
+     */
+    private const TEMPLATE_RESPONSE_EXCEPTIONS = [
+        HttpException::class,
+        ExitException::class,
+        'Symfony\\Component\\HttpKernel\\Exception\\HttpExceptionInterface',
+        'Illuminate\\Auth\\AuthenticationException',
+        'Illuminate\\Auth\\Access\\AuthorizationException',
+        'Illuminate\\Http\\Exceptions\\HttpResponseException',
+        'CraftCms\\Cms\\Twig\\Exceptions\\TemplateExitException',
+    ];
+
+    private static function isTemplateResponse(\Throwable $e): bool
+    {
+        foreach (self::TEMPLATE_RESPONSE_EXCEPTIONS as $class) {
+            if (is_a($e, $class)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
