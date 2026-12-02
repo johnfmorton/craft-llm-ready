@@ -400,10 +400,9 @@ class CacheDetectionService extends Component
     /**
      * GET a probe URL, following up to PROBE_MAX_REDIRECTS redirects by hand.
      * Every URL, the first and each redirect target, must pass
-     * {@see resolveProbeTarget()}. The connection is pinned to the address
-     * that was checked, and afterwards the address cURL actually connected to
-     * must be public too, so neither a DNS answer that changes between check
-     * and request nor a pin cURL didn't apply can send it elsewhere.
+     * {@see resolveProbeTarget()}. cURL connects only to the address that was
+     * checked, whatever DNS answers by then, and afterwards the address it
+     * actually connected to must be public too.
      *
      * @throws ProbeTargetException if a URL may not be probed.
      */
@@ -418,8 +417,8 @@ class CacheDetectionService extends Component
                     $connectedIp = is_string($ip) ? $ip : null;
                 },
             ];
-            if ($target['pin'] !== null) {
-                $options['curl'] = [CURLOPT_RESOLVE => [$target['pin']]];
+            if ($target['connectTo'] !== null) {
+                $options['curl'] = [CURLOPT_CONNECT_TO => [$target['connectTo']]];
             }
 
             $response = $client->request('GET', $url, $options);
@@ -451,28 +450,31 @@ class CacheDetectionService extends Component
      * reserved addresses are refused, so the probe can't be used to reach
      * services on the server's own network.
      *
-     * @return array{pin: string|null, ownSite: bool} `pin` is a cURL
-     * `host:port:address` entry for a public host name (null for an own site
-     * or an IP literal).
+     * @return array{connectTo: string|null, ownSite: bool} `connectTo` is a
+     * CURLOPT_CONNECT_TO entry sending every connection to the checked
+     * address (null for an own site or an IP literal).
      * @throws ProbeTargetException if the URL may not be probed.
      */
     private function resolveProbeTarget(string $url): array
     {
         $parts = parse_url($url);
         $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-        $rawHost = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
-        // `example.com.` is the same host to DNS; check and pin the name
-        // without the dot, and refuse a host cURL would spell differently.
-        $host = rtrim($rawHost, '.');
+        $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
 
         if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
             throw new ProbeTargetException('The probe URL must be a full http:// or https:// URL.');
         }
 
+        // `example.com.` names the same host to DNS but not to every check
+        // below; nobody needs the dot to probe a site.
+        if (str_ends_with($host, '.')) {
+            throw new ProbeTargetException('The probe URL’s host name can’t end with a dot.');
+        }
+
         $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
 
-        if ($rawHost === $host && $this->isOwnSiteUrl($scheme, $host, $port)) {
-            return ['pin' => null, 'ownSite' => true];
+        if ($this->isOwnSiteUrl($scheme, $host, $port)) {
+            return ['connectTo' => null, 'ownSite' => true];
         }
 
         $refused = new ProbeTargetException(self::PROBE_REFUSED_MESSAGE);
@@ -482,7 +484,7 @@ class CacheDetectionService extends Component
                 throw $refused;
             }
 
-            return ['pin' => null, 'ownSite' => false];
+            return ['connectTo' => null, 'ownSite' => false];
         }
 
         $addresses = gethostbynamel($host) ?: [];
@@ -504,7 +506,9 @@ class CacheDetectionService extends Component
 
         $pinned = str_contains($addresses[0], ':') ? "[{$addresses[0]}]" : $addresses[0];
 
-        return ['pin' => "{$rawHost}:{$port}:{$pinned}", 'ownSite' => false];
+        // Empty host and port match any spelling of the request's host, so
+        // cURL can't fall back to a fresh DNS lookup.
+        return ['connectTo' => "::{$pinned}:{$port}", 'ownSite' => false];
     }
 
     private function isPublicIp(string $ip): bool

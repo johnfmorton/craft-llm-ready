@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The cache probe now pins each connection to the address it checked before any request is sent, whatever DNS answers by then, and refuses host names that end with a dot.
+
 ## [1.16.1] - 2026-12-02
 
 ### Fixed
