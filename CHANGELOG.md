@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An entry's `.md` URL now treats a request as a control panel preview only when it carries a valid Craft preview token for that entry. Disabled, pending and expired entries are served as Markdown only to genuine previews.
+- Content negotiation (`Accept: text/markdown`) now respects Craft's offline mode. While the system is offline, the request gets Craft's offline response unless the visitor may access the site then: a user with the "Access the site when the system is off" permission, or a request with a valid site token.
 
 ## [1.15.0] - 2026-11-18
 

@@ -425,6 +425,12 @@ class LlmReady extends Plugin
             return null;
         }
 
+        // While the system is offline, leave the request to Craft, which
+        // serves its offline response to anyone it wouldn't let see the site.
+        if (!$this->canAccessSite()) {
+            return null;
+        }
+
         // Check content negotiation and user-agent detection
         if (!$this->detectionService->shouldServeMarkdown($request)) {
             return null;
@@ -510,6 +516,27 @@ class LlmReady extends Plugin
      * never reads. The `.md` URLs and `/llms.txt` are deliberately left
      * cacheable: each is its own URL with a single representation.
      */
+    /**
+     * Whether the current visitor may see the front end, by the same rules
+     * Craft applies to site controllers: the system is live, the request has
+     * a valid site token, or the user may access the site while it's offline.
+     */
+    private function canAccessSite(): bool
+    {
+        if (Craft::$app->getIsLive()) {
+            return true;
+        }
+
+        $request = Craft::$app->getRequest();
+        if ($request instanceof \craft\web\Request && $request->hasValidSiteToken()) {
+            return true;
+        }
+
+        $user = Craft::$app->getUser();
+
+        return !$user->getIsGuest() && $user->checkPermission('accessSiteWhenSystemIsOff');
+    }
+
     private function preventPageCaching(): void
     {
         $blitzClass = '\putyourlightson\blitz\Blitz';
