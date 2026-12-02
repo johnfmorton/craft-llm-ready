@@ -707,11 +707,13 @@ Access to the analytics data is gated behind two user permissions under **LLM Re
 - **View the analytics dashboard** — required to open the dashboard, its JSON data endpoint, and the dashboard widget.
 - **Purge analytics data** (nested under the above) — required to manually purge analytics records.
 
+Analytics are per site, so both also follow site permissions: the dashboard, the widget and a manual purge cover only the sites the user can edit. The widget shows the current site if the user can edit it, otherwise their first editable site. The `llm-ready/analytics/purge` console command purges every site.
+
 Admins have both by default. Non-admin users have no access until granted.
 
 ### Dashboard widget
 
-A compact **LLM Ready Analytics** widget is available from the Craft CP dashboard's **+ Add widget** menu. It shows the last 30 days of activity for the current site — total requests, top bot, top page — with a click-through to the full dashboard. The widget only appears in the picker when analytics are enabled and the current user has the **View the analytics dashboard** permission.
+A compact **LLM Ready Analytics** widget is available from the Craft CP dashboard's **+ Add widget** menu. It shows the last 30 days of activity for the current site (or, if the user can't edit it, their first editable site) — total requests, top bot, top page — with a click-through to the full dashboard. The widget only appears in the picker when analytics are enabled and the current user has the **View the analytics dashboard** permission.
 
 ### Filtering by bot or request type
 

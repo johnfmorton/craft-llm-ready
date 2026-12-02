@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On a site whose base URL comes from a request-derived `@web` alias, entry Markdown, `/llms.txt` and listing pages are no longer cached, since their URLs follow each request's Host header. The plugin settings page warns about this configuration. Set `@web` or an absolute base URL to keep caching.
 - `/.well-known/llms.txt` now redirects with a relative `Location` (`/llms.txt`).
 - Analytics now records the path that was served (the entry's URI, the section's listing URI, or `llms.txt`) rather than the raw request path, and the dashboard builds its links on the site's base URL. A migration removes stored request paths that begin with a URL scheme. Dashboard links open with `rel="noopener"`.
+- The LLM Ready Analytics widget now reports on the same site as the analytics dashboard: the current site if the user can edit it, otherwise their first editable site. Users who can't edit any site no longer see the widget. Before, it always showed the primary site.
+- Purging from the analytics dashboard now removes old data only for the sites the user can edit. The `llm-ready/analytics/purge` console command still purges every site.
 
 ## [1.16.0] - 2026-12-02
 

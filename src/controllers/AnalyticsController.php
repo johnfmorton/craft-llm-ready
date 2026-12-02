@@ -105,12 +105,7 @@ class AnalyticsController extends Controller
             return $requestedSiteId;
         }
 
-        $currentSiteId = Craft::$app->getSites()->getCurrentSite()->id;
-        if (in_array($currentSiteId, $editableSiteIds, true)) {
-            return $currentSiteId;
-        }
-
-        return $editableSiteIds[0];
+        return (int) LlmReady::getInstance()->analyticsService->getDefaultSiteId();
     }
 
     /**
@@ -216,7 +211,12 @@ class AnalyticsController extends Controller
         $this->requirePostRequest();
 
         $settings = LlmReady::getInstance()->getSettings();
-        $deleted = LlmReady::getInstance()->analyticsService->purgeOldData($settings->analyticsRetentionDays);
+        // Only the sites this user may see analytics for. The console command
+        // purges every site.
+        $deleted = LlmReady::getInstance()->analyticsService->purgeOldData(
+            $settings->analyticsRetentionDays,
+            Craft::$app->getSites()->getEditableSiteIds(),
+        );
 
         Craft::$app->getSession()->setNotice("Purged {$deleted} analytics records.");
 

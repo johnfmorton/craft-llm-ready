@@ -42,7 +42,10 @@ class AnalyticsWidget extends Widget
 
     private static function currentUserCanView(): bool
     {
-        return Craft::$app->getUser()->checkPermission(LlmReady::PERMISSION_VIEW_ANALYTICS);
+        // The dashboard only reports on sites the user can edit; without one
+        // there's nothing the widget may show.
+        return Craft::$app->getUser()->checkPermission(LlmReady::PERMISSION_VIEW_ANALYTICS)
+            && LlmReady::getInstance()->analyticsService->getDefaultSiteId() !== null;
     }
 
     public function getTitle(): ?string
@@ -68,7 +71,12 @@ class AnalyticsWidget extends Widget
             return null;
         }
 
-        $site = Craft::$app->getSites()->getCurrentSite();
+        // The same site the full dashboard opens on: never one the user can't edit.
+        $siteId = $plugin->analyticsService->getDefaultSiteId();
+        $site = $siteId !== null ? Craft::$app->getSites()->getSiteById($siteId) : null;
+        if ($site === null) {
+            return null;
+        }
         $endDate = (new \DateTime())->format('Y-m-d 23:59:59');
         $startDate = (new \DateTime())->modify('-30 days')->format('Y-m-d 00:00:00');
 
