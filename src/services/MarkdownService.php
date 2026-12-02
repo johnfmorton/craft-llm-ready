@@ -455,7 +455,7 @@ class MarkdownService extends Component
      */
     private function buildBasicMarkdown(Entry $entry): string
     {
-        $lines = ["# {$entry->title}", ''];
+        $lines = ['# ' . $this->escapeMarkdownLine((string) $entry->title), ''];
 
         // Try to get content from common field handles
         foreach (['body', 'content', 'text', 'description', 'summary'] as $handle) {
@@ -1191,12 +1191,31 @@ class MarkdownService extends Component
             return null;
         }
 
+        $title = $this->escapeMarkdownLine((string) $entry->title);
+
         $description = $this->getEntryDescription($entry);
         if ($description) {
-            return "- [{$entry->title}]({$url}.md): {$description}";
+            return "- [{$title}]({$url}.md): {$description}";
         }
 
-        return "- [{$entry->title}]({$url}.md)";
+        return "- [{$title}]({$url}.md)";
+    }
+
+    /**
+     * Make an entry title safe to place in a Markdown link or heading: one
+     * line, with backslash, `[` and `]` escaped, so a title can't end its own line
+     * or link and start another.
+     *
+     * A `(` is escaped only after a `]` (spaces allowed between), where it
+     * could start a link's URL in a parser that ignores the escaped bracket,
+     * such as the one Craft ships. An ordinary "Title (2024)" stays as it is.
+     */
+    private function escapeMarkdownLine(string $text): string
+    {
+        $text = trim((string) preg_replace('/\s+/u', ' ', $text));
+        $text = addcslashes($text, '\\[]');
+
+        return (string) preg_replace('/(\\\\\]\s*)\(/', '$1\\\\(', $text);
     }
 
     /**

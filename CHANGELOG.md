@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The cache probe now pins each connection to the address it checked before any request is sent, whatever DNS answers by then, and refuses host names that end with a dot.
+- Entry titles in `/llms.txt`, listing pages and the basic Markdown heading are now kept to one line, with `\`, `[` and `]` backslash-escaped (and a `(` that follows a `]`), so a title can no longer break its own line or link. A title containing square brackets now shows them escaped in the raw Markdown. Stored copies pick this up when they next rebuild (within the cache TTL), or at once with `craft llm-ready/indexes/regenerate`.
 
 ## [1.16.1] - 2026-12-02
 
