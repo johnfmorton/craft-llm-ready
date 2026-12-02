@@ -13,6 +13,7 @@ use DateTime;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
+use GuzzleHttp\TransferStats;
 use johnfmorton\llmready\LlmReady;
 use johnfmorton\llmready\records\CacheCheckRecord;
 use Psr\Http\Message\ResponseInterface;
@@ -110,6 +111,8 @@ class CacheDetectionService extends Component
      * diagnostic would cause the bug it is diagnosing. A browser-UA probe
      * can only ever cause HTML to be cached, which is harmless.
      */
+    private const PROBE_REFUSED_MESSAGE = 'The probe can only request this site’s own URLs or public addresses, and that host resolves to a private, loopback or reserved address.';
+
     /** Redirects the probe follows, each one checked like the first URL. */
     private const PROBE_MAX_REDIRECTS = 3;
 
@@ -397,22 +400,36 @@ class CacheDetectionService extends Component
     /**
      * GET a probe URL, following up to PROBE_MAX_REDIRECTS redirects by hand.
      * Every URL, the first and each redirect target, must pass
-     * {@see resolveProbeTarget()}, and the connection goes to the address
-     * that was checked, so a DNS answer that changes between the check and
-     * the request can't redirect it.
+     * {@see resolveProbeTarget()}. The connection is pinned to the address
+     * that was checked, and afterwards the address cURL actually connected to
+     * must be public too, so neither a DNS answer that changes between check
+     * and request nor a pin cURL didn't apply can send it elsewhere.
      *
      * @throws ProbeTargetException if a URL may not be probed.
      */
     private function fetchProbeUrl(\GuzzleHttp\ClientInterface $client, string $url): ResponseInterface
     {
         for ($hop = 0; ; $hop++) {
-            $options = [];
-            $pin = $this->resolveProbeTarget($url);
-            if ($pin !== null) {
-                $options['curl'] = [CURLOPT_RESOLVE => [$pin]];
+            $target = $this->resolveProbeTarget($url);
+            $connectedIp = null;
+            $options = [
+                'on_stats' => function(TransferStats $stats) use (&$connectedIp): void {
+                    $ip = $stats->getHandlerStat('primary_ip');
+                    $connectedIp = is_string($ip) ? $ip : null;
+                },
+            ];
+            if ($target['pin'] !== null) {
+                $options['curl'] = [CURLOPT_RESOLVE => [$target['pin']]];
             }
 
             $response = $client->request('GET', $url, $options);
+
+            // Fails closed: a transport that can't report the address it
+            // connected to (no cURL, or a proxy in between) can't show it was
+            // public.
+            if (!$target['ownSite'] && ($connectedIp === null || !$this->isPublicIp(trim($connectedIp, '[]')))) {
+                throw new ProbeTargetException(self::PROBE_REFUSED_MESSAGE);
+            }
             $location = $response->getHeaderLine('Location');
 
             if ($response->getStatusCode() < 300 || $response->getStatusCode() >= 400 || $location === '') {
@@ -434,15 +451,19 @@ class CacheDetectionService extends Component
      * reserved addresses are refused, so the probe can't be used to reach
      * services on the server's own network.
      *
-     * @return string|null A cURL `host:port:address` pin for a public host,
-     * or null when no pin is needed (own site, or an IP literal).
+     * @return array{pin: string|null, ownSite: bool} `pin` is a cURL
+     * `host:port:address` entry for a public host name (null for an own site
+     * or an IP literal).
      * @throws ProbeTargetException if the URL may not be probed.
      */
-    private function resolveProbeTarget(string $url): ?string
+    private function resolveProbeTarget(string $url): array
     {
         $parts = parse_url($url);
         $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-        $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
+        $rawHost = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
+        // `example.com.` is the same host to DNS; check and pin the name
+        // without the dot, and refuse a host cURL would spell differently.
+        $host = rtrim($rawHost, '.');
 
         if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
             throw new ProbeTargetException('The probe URL must be a full http:// or https:// URL.');
@@ -450,20 +471,18 @@ class CacheDetectionService extends Component
 
         $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
 
-        if ($this->isOwnSiteUrl($scheme, $host, $port)) {
-            return null;
+        if ($rawHost === $host && $this->isOwnSiteUrl($scheme, $host, $port)) {
+            return ['pin' => null, 'ownSite' => true];
         }
 
-        $refused = new ProbeTargetException(
-            'The probe can only request this site’s own URLs or public addresses, and that host resolves to a private, loopback or reserved address.'
-        );
+        $refused = new ProbeTargetException(self::PROBE_REFUSED_MESSAGE);
 
         if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
             if (!$this->isPublicIp($host)) {
                 throw $refused;
             }
 
-            return null;
+            return ['pin' => null, 'ownSite' => false];
         }
 
         $addresses = gethostbynamel($host) ?: [];
@@ -485,7 +504,7 @@ class CacheDetectionService extends Component
 
         $pinned = str_contains($addresses[0], ':') ? "[{$addresses[0]}]" : $addresses[0];
 
-        return "{$host}:{$port}:{$pinned}";
+        return ['pin' => "{$rawHost}:{$port}:{$pinned}", 'ownSite' => false];
     }
 
     private function isPublicIp(string $ip): bool
