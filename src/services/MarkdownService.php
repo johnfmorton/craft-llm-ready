@@ -85,6 +85,39 @@ class MarkdownService extends Component
     }
 
     /**
+     * Whether the current request is a control panel preview of this entry:
+     * a preview request that carries a valid preview token (Craft's
+     * `preview/preview` route) for this entry.
+     */
+    public function isPreviewOf(Entry $entry): bool
+    {
+        $request = Craft::$app->getRequest();
+        if (!$request instanceof \craft\web\Request) {
+            return false;
+        }
+
+        if (!$request->getIsPreview() || $request->getToken() === null) {
+            return false;
+        }
+
+        // getTokenRoute() exists from Craft 5.9.12. Without it, a valid token
+        // alongside the signed preview value is the best evidence available.
+        if (!method_exists($request, 'getTokenRoute')) {
+            return true;
+        }
+
+        $route = $request->getTokenRoute();
+        if (!is_array($route) || ($route[0] ?? null) !== 'preview/preview') {
+            return false;
+        }
+
+        $params = $route[1] ?? [];
+
+        return isset($params['canonicalId'])
+            && (int) $params['canonicalId'] === $entry->getCanonicalId();
+    }
+
+    /**
      * Whether an entry's Markdown may be served for the current request: its
      * section is enabled for the site, and, unless the request is a preview,
      * the entry is live, has a URL and is included
