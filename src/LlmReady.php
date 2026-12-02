@@ -443,17 +443,10 @@ class LlmReady extends Plugin
             return null;
         }
 
-        if (!$this->markdownService->isSectionEnabled($element->sectionId, $site->id)) {
-            return null;
-        }
-
-        if ($element->status !== Entry::STATUS_LIVE || !$element->getUrl()) {
-            return null;
-        }
-
-        // A noindex or excluded entry falls through to the normal HTML
-        // response rather than being negotiated into Markdown.
-        if (!$this->markdownService->isEntryIncluded($element, $site)) {
+        // A disabled section, a non-live entry, or a noindex or excluded one
+        // falls through to the normal HTML response rather than being
+        // negotiated into Markdown.
+        if (!$this->markdownService->canServeEntry($element, $site)) {
             return null;
         }
 

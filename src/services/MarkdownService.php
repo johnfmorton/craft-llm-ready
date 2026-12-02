@@ -85,6 +85,33 @@ class MarkdownService extends Component
     }
 
     /**
+     * Whether an entry's Markdown may be served for the current request: its
+     * section is enabled for the site, and, unless the request is a preview,
+     * the entry is live, has a URL and is included
+     * ({@see isEntryIncluded()}). The `.md` route and content negotiation
+     * both ask this, so they apply the same rules.
+     *
+     * A preview skips the live, URL and inclusion checks so authors can check
+     * a draft's Markdown from the control panel.
+     */
+    public function canServeEntry(Entry $entry, Site $site, bool $isPreview = false): bool
+    {
+        if (!$this->isSectionEnabled($entry->sectionId, $site->id)) {
+            return false;
+        }
+
+        if ($isPreview) {
+            return true;
+        }
+
+        if ($entry->status !== Entry::STATUS_LIVE || !$entry->getUrl()) {
+            return false;
+        }
+
+        return $this->isEntryIncluded($entry, $site);
+    }
+
+    /**
      * Render Markdown for an entry
      */
     public function renderMarkdown(Entry $entry, Site $site): string

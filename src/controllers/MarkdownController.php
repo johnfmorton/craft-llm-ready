@@ -117,23 +117,12 @@ class MarkdownController extends Controller
         $settings = $plugin->getSettings();
         $markdownService = $plugin->markdownService;
 
-        // Check if section is enabled
-        if (!$markdownService->isSectionEnabled($entry->sectionId, $site->id)) {
-            throw HttpErrors::notFound();
-        }
-
+        // A disabled section, a non-live entry, or one that is noindex or
+        // excluded by an EVENT_INCLUDE_ENTRY handler 404s. Previewing skips
+        // all but the section check, so authors can still check their
+        // Markdown from the control panel.
         $isPreview = Craft::$app->getRequest()->getIsPreview();
-
-        // Only serve live entries with URLs (allow drafts during live preview)
-        if (!$isPreview && ($entry->status !== Entry::STATUS_LIVE || !$entry->getUrl())) {
-            throw HttpErrors::notFound();
-        }
-
-        // An SEO plugin marking the entry noindex, or an EVENT_INCLUDE_ENTRY
-        // handler excluding it, means "don't surface this URL" — so the .md
-        // representation 404s too. Previewing is exempt, so authors can still
-        // check their Markdown from the control panel.
-        if (!$isPreview && !$markdownService->isEntryIncluded($entry, $site)) {
+        if (!$markdownService->canServeEntry($entry, $site, $isPreview)) {
             throw HttpErrors::notFound();
         }
 
