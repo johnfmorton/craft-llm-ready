@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An entry whose expiry date passes is now dropped from the stored `/llms.txt` and listing pages on the next request, as the documentation promises, instead of staying listed until the copy is rebuilt. Copies stored before this version pick it up when they next rebuild.
+
 ## [1.16.2] - 2026-12-02
 
 ### Fixed
