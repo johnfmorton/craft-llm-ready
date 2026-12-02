@@ -16,6 +16,7 @@ use craft\events\DeleteSiteEvent;
 use craft\events\ElementEvent;
 use craft\events\EntryTypeEvent;
 use craft\events\ModelEvent;
+use craft\events\PluginEvent;
 use craft\events\RegisterComponentTypesEvent;
 use craft\events\RegisterUrlRulesEvent;
 use craft\events\RegisterUserPermissionsEvent;
@@ -25,6 +26,7 @@ use craft\models\Site;
 use craft\services\Dashboard;
 use craft\services\Elements;
 use craft\services\Entries;
+use craft\services\Plugins;
 use craft\services\Sites;
 use craft\services\UserPermissions;
 use craft\services\Utilities;
@@ -849,23 +851,46 @@ class LlmReady extends Plugin
      */
     private function registerCacheInvalidation(): void
     {
+        // These events fire inside the change's database transaction. The
+        // work waits for it to end: run earlier, a rebuild in another
+        // request could read the data from before the change and store it
+        // after the change was applied to the copies, and the build locks
+        // the work takes would stay held until the commit (Craft releases a
+        // lock taken inside a transaction only when it ends), so requests
+        // needing a cold build would wait on the transaction. Outside a
+        // transaction the work runs at once. On Craft 5 it also runs after a
+        // rollback, which at worst rebuilds a copy that didn't need it.
+        //
+        // Craft 6 saves inside Laravel transactions, which the Yii2
+        // adapter's onAfterTransaction() never sees end, so the work would
+        // never run; Laravel's own afterCommit() hook is used there instead.
+        $afterTransaction = function(callable $work): void {
+            if (self::isCraft6()) {
+                \call_user_func('app', 'db')->afterCommit($work);
+
+                return;
+            }
+
+            Craft::$app->getDb()->onAfterTransaction($work);
+        };
+
         Event::on(
             Entry::class,
             Element::EVENT_AFTER_SAVE,
-            function(ModelEvent $event) {
+            function(ModelEvent $event) use ($afterTransaction) {
                 /** @var Entry $entry */
                 $entry = $event->sender;
-                $this->markdownService->invalidateEntryCache($entry);
+                $afterTransaction(fn() => $this->markdownService->invalidateEntryCache($entry));
             },
         );
 
         Event::on(
             Entry::class,
             Element::EVENT_AFTER_DELETE,
-            function(Event $event) {
+            function(Event $event) use ($afterTransaction) {
                 /** @var Entry $entry */
                 $entry = $event->sender;
-                $this->markdownService->invalidateEntryCache($entry, true);
+                $afterTransaction(fn() => $this->markdownService->invalidateEntryCache($entry, true));
             },
         );
 
@@ -877,16 +902,17 @@ class LlmReady extends Plugin
         Event::on(
             Entries::class,
             Entries::EVENT_AFTER_DELETE_SECTION,
-            function(SectionEvent $event) {
-                $this->indexCacheService->dropCopies($event->section);
+            function(SectionEvent $event) use ($afterTransaction) {
+                $section = $event->section;
+                $afterTransaction(fn() => $this->indexCacheService->dropCopies($section));
             },
         );
 
         Event::on(
             Entries::class,
             Entries::EVENT_AFTER_DELETE_ENTRY_TYPE,
-            function(EntryTypeEvent $event) {
-                $this->indexCacheService->dropCopies(null, true);
+            function(EntryTypeEvent $event) use ($afterTransaction) {
+                $afterTransaction(fn() => $this->indexCacheService->dropCopies(null, true));
             },
         );
 
@@ -907,9 +933,10 @@ class LlmReady extends Plugin
         Event::on(
             Elements::class,
             Elements::EVENT_AFTER_DELETE_FOR_SITE,
-            function(ElementEvent $event) {
-                if ($event->element instanceof Entry) {
-                    $this->indexCacheService->removeCapturedEntry($event->element);
+            function(ElementEvent $event) use ($afterTransaction) {
+                $entry = $event->element;
+                if ($entry instanceof Entry) {
+                    $afterTransaction(fn() => $this->indexCacheService->removeCapturedEntry($entry));
                 }
             },
         );
@@ -920,9 +947,27 @@ class LlmReady extends Plugin
         Event::on(
             GlobalSet::class,
             Element::EVENT_AFTER_SAVE,
-            function(ModelEvent $event) {
-                $this->llmsTxtService->invalidateCache();
+            function(ModelEvent $event) use ($afterTransaction) {
+                $afterTransaction(fn() => $this->llmsTxtService->invalidateCache());
             },
         );
+
+        // While the plugin is disabled in Craft its listeners don't run, so
+        // the stored copies miss every change made meanwhile. Drop them on
+        // the way out and again on the way back in (the second covers a
+        // plugin disabled before this version). Enabling it through a
+        // project config apply fires neither event; a deploy script can run
+        // `craft llm-ready/indexes/regenerate`.
+        foreach ([Plugins::EVENT_AFTER_DISABLE_PLUGIN, Plugins::EVENT_AFTER_ENABLE_PLUGIN] as $pluginEvent) {
+            Event::on(
+                Plugins::class,
+                $pluginEvent,
+                function(PluginEvent $event) use ($afterTransaction) {
+                    if ($event->plugin->getHandle() === $this->getHandle()) {
+                        $afterTransaction(fn() => $this->indexCacheService->dropCopies(null, true));
+                    }
+                },
+            );
+        }
     }
 }
