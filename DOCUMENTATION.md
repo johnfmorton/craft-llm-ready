@@ -759,6 +759,8 @@ Markdown output is cached using Craft's cache component (Redis, database, or fil
 
 The cache TTL is configurable in the plugin settings. Set to `0` to disable caching entirely.
 
+Only guest renders of live entries are cached. A logged-in visitor's render can include what their template shows only to them (anything inside `{% if currentUser %}`), and a preview shows unpublished content, so those are rendered on every request, never stored, and sent with `Cache-Control: private, no-store`. Logged-in requests for `.md` URLs are usually a small share of traffic, but they do cost a full render each time.
+
 ### How /llms.txt and listing pages are cached
 
 `/llms.txt` and the section listing pages (`/blog.md`) are index files: each lists many entries, and with SEOmatic every listed entry needs its meta resolved. On a large site, building one can take longer than a gateway or load balancer will wait, so requests don't build them when a copy exists:

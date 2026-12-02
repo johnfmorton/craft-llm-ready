@@ -136,6 +136,12 @@ class MarkdownController extends Controller
             $response->getHeaders()->set('X-Robots-Tag', 'noindex');
         }
 
+        // A logged-in or preview render is this visitor's alone; keep it out
+        // of shared caches in front of the site.
+        if (!$markdownService->isSharedRender($entry)) {
+            $response->getHeaders()->set('Cache-Control', 'private, no-store');
+        }
+
         // Add alternate link header pointing to the HTML version
         $response->getHeaders()->set('Link', "<{$entry->getUrl()}>; rel=\"canonical\"");
 

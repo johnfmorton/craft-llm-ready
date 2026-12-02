@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Entry Markdown is now cached only for guests viewing a live entry. A logged-in visitor's render, which can include what their template shows only to them, and a preview render are no longer stored, and a `.md` response for either is sent with `Cache-Control: private, no-store`.
+
 ## [1.16.0] - 2026-12-02
 
 ### Fixed

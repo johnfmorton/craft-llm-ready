@@ -182,15 +182,31 @@ class MarkdownService extends Component
     }
 
     /**
+     * Whether this render is the same for every visitor, so it can be cached
+     * and served to anyone: a guest viewing the live entry. A logged-in
+     * user's render can include what their template shows only to them, and
+     * a preview shows unpublished content, so neither is cached or read.
+     */
+    public function isSharedRender(Entry $entry): bool
+    {
+        if ($entry->previewing || $this->isPreviewOf($entry)) {
+            return false;
+        }
+
+        return Craft::$app->getUser()->getIsGuest();
+    }
+
+    /**
      * Render Markdown for an entry
      */
     public function renderMarkdown(Entry $entry, Site $site): string
     {
         $settings = LlmReady::getInstance()->getSettings();
         $cacheKey = $this->getCacheKey($entry, $site);
+        $useCache = $settings->cacheTtl > 0 && $this->isSharedRender($entry);
 
         // Check cache
-        if ($settings->cacheTtl > 0) {
+        if ($useCache) {
             $cached = Craft::$app->getCache()->get($cacheKey);
             if ($cached !== false) {
                 return $cached;
@@ -217,7 +233,7 @@ class MarkdownService extends Component
         // them without waiting for each entry to be saved.
         // A fallback isn't cached: it stands in for a template that failed
         // this once, and the next request should try the template again.
-        if ($settings->cacheTtl > 0 && !$fellBack) {
+        if ($useCache && !$fellBack) {
             Craft::$app->getCache()->set($cacheKey, $result, $settings->cacheTtl, new TagDependency([
                 'tags' => [self::CACHE_TAG, $this->getSectionCacheTag($entry->sectionId)],
             ]));
