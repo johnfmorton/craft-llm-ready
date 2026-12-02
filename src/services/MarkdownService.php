@@ -57,10 +57,15 @@ class MarkdownService extends Component
     private array $_hiddenTextTags = [];
 
     /**
-     * Whether an entry may be surfaced on a site: no
-     * {@see EVENT_INCLUDE_ENTRY} handler excludes it and no SEO plugin marks
-     * it `noindex`. Every place that serves, lists or advertises an entry's
-     * Markdown asks this, so the two can't disagree.
+     * Whether an entry may be surfaced on a site: Craft renders its URL with
+     * a template (not a controller), no {@see EVENT_INCLUDE_ENTRY} handler
+     * excludes it, and no SEO plugin marks it `noindex`. Every place that
+     * serves, lists or advertises an entry's Markdown asks this, so they
+     * can't disagree.
+     *
+     * An entry whose URL an `EVENT_SET_ROUTE` handler sends to a controller
+     * is left out: that controller decides who may see the page, and the
+     * Markdown copy would skip it.
      *
      * Handlers run first: an entry they exclude skips the SEO lookup, which
      * is the expensive part of building `/llms.txt` on a SEOmatic site. Their
@@ -69,6 +74,10 @@ class MarkdownService extends Component
      */
     public function isEntryIncluded(Entry $entry, Site $site): bool
     {
+        if ($this->isControllerRouted($entry)) {
+            return false;
+        }
+
         if ($this->hasEventHandlers(self::EVENT_INCLUDE_ENTRY)) {
             $event = new IncludeEntryEvent([
                 'entry' => $entry,
@@ -82,6 +91,21 @@ class MarkdownService extends Component
         }
 
         return !LlmReady::getInstance()->seoService->isNoindex($entry);
+    }
+
+    /**
+     * Whether Craft sends the entry's URL to a controller action rather than
+     * rendering a template. A null route (no URL, or a handler that leaves
+     * the entry unrouted) isn't a controller route.
+     */
+    private function isControllerRouted(Entry $entry): bool
+    {
+        $route = $entry->getRoute();
+        if ($route === null) {
+            return false;
+        }
+
+        return !is_array($route) || ($route[0] ?? null) !== 'templates/render';
     }
 
     /**
@@ -280,11 +304,13 @@ class MarkdownService extends Component
             return $this->buildBasicMarkdown($entry);
         }
 
-        // Get the template path from the route
-        $template = is_array($route) ? $route[0] : $route;
-        if (is_array($route) && str_starts_with($template, 'templates/render')) {
-            $template = $route[1]['template'] ?? $template;
+        // Only a template route has a template to render. A controller route
+        // never gets here outside a preview (isEntryIncluded() refuses it),
+        // and its action name isn't a template.
+        if (!is_array($route) || ($route[0] ?? null) !== 'templates/render') {
+            return $this->buildBasicMarkdown($entry);
         }
+        $template = (string) ($route[1]['template'] ?? '');
 
         $view = Craft::$app->getView();
 

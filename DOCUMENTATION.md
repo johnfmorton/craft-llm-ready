@@ -795,6 +795,7 @@ LLM Ready respects Craft's content access rules:
 - **Draft and disabled entries** are never served as Markdown.
 - **Entries without URLs** are not available as Markdown (there's no URL to append `.md` to).
 - Only entries with a `live` status are served.
+- **Entries routed to a controller** are not available as Markdown. If a module's `Element::EVENT_SET_ROUTE` handler sends an entry's URL to a controller action (for example one that calls `requireLogin()`), that controller decides who sees the page, so LLM Ready leaves the entry out: its `.md` URL returns 404, content negotiation leaves the request to the controller, and the entry isn't listed in `/llms.txt`, listing pages or the Markdown alternate. This applies even when the section has an LLM template. Register the handler for console requests too (in `config/app.php`, not only `app.web.php`), because `/llms.txt` and listing pages are rebuilt in the queue.
 
 ## Multi-site support
 
