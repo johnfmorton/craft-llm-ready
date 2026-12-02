@@ -13,6 +13,7 @@ use craft\elements\GlobalSet;
 use craft\errors\SiteNotFoundException;
 use craft\events\ConfigEvent;
 use craft\events\DeleteSiteEvent;
+use craft\events\ElementEvent;
 use craft\events\EntryTypeEvent;
 use craft\events\ModelEvent;
 use craft\events\RegisterComponentTypesEvent;
@@ -22,6 +23,7 @@ use craft\events\SectionEvent;
 use craft\events\TemplateEvent;
 use craft\models\Site;
 use craft\services\Dashboard;
+use craft\services\Elements;
 use craft\services\Entries;
 use craft\services\Sites;
 use craft\services\UserPermissions;
@@ -885,6 +887,30 @@ class LlmReady extends Plugin
             Entries::EVENT_AFTER_DELETE_ENTRY_TYPE,
             function(EntryTypeEvent $event) {
                 $this->indexCacheService->dropCopies(null, true);
+            },
+        );
+
+        // "Delete for site" removes the entry's row for that site before
+        // resaving it on the others, so the after-save handler above can't
+        // find it on the site it left. Capture it while it's still there,
+        // and strip its line once the delete has happened.
+        Event::on(
+            Elements::class,
+            Elements::EVENT_BEFORE_DELETE_FOR_SITE,
+            function(ElementEvent $event) {
+                if ($event->element instanceof Entry) {
+                    $this->indexCacheService->captureEntryForSite($event->element);
+                }
+            },
+        );
+
+        Event::on(
+            Elements::class,
+            Elements::EVENT_AFTER_DELETE_FOR_SITE,
+            function(ElementEvent $event) {
+                if ($event->element instanceof Entry) {
+                    $this->indexCacheService->removeCapturedEntry($event->element);
+                }
             },
         );
 

@@ -10,6 +10,7 @@ use craft\db\Table;
 use craft\elements\Entry;
 use craft\helpers\App;
 use craft\helpers\ArrayHelper;
+use craft\helpers\ElementHelper;
 use craft\helpers\Json;
 use craft\helpers\ProjectConfig as ProjectConfigHelper;
 use craft\helpers\Queue;
@@ -53,6 +54,13 @@ use yii\base\Component;
  */
 class IndexCacheService extends Component
 {
+    /**
+     * Entries captured before "Delete for site", keyed `{entryId}:{siteId}`.
+     *
+     * @var array<string, array{0: Site, 1: Section|null, 2: string|null}>
+     */
+    private array $capturedForSite = [];
+
     /**
      * Most upcoming expiries a stored copy records. Past that, the copy goes
      * stale when the last recorded one passes, and the rebuild records the
@@ -226,17 +234,61 @@ class IndexCacheService extends Component
                 continue;
             }
 
-            $url = rtrim($siteEntry->getUrl() ?? '', '/');
-            if ($url === '') {
-                continue;
-            }
+            $this->removeLine($site, $siteEntry->getSection(), $siteEntry->getUrl());
+        }
+    }
 
-            // Every listed line links the entry as `](<url>.md)`.
-            $needle = "]({$url}.md)";
-            $this->stripLines($site, null, $needle);
-            if ($siteEntry->getSection() !== null) {
-                $this->stripLines($site, $siteEntry->getSection(), $needle);
-            }
+    /**
+     * An entry being deleted from one site, captured while it still exists
+     * there: after "Delete for site", Craft resaves the entry on its other
+     * sites, and {@see removeEntry()} can no longer look it up on the site
+     * it left. Pair with {@see removeCapturedEntry()} once the delete is
+     * done.
+     */
+    public function captureEntryForSite(Entry $entry): void
+    {
+        if ($entry->id === null || ElementHelper::isDraftOrRevision($entry)) {
+            return;
+        }
+
+        $site = $entry->getSite();
+        $this->capturedForSite["{$entry->id}:{$site->id}"] = [$site, $entry->getSection(), $entry->getUrl()];
+    }
+
+    /**
+     * Take the entry captured by {@see captureEntryForSite()} out of the
+     * stored copies of the site it was deleted from, and queue a rebuild.
+     */
+    public function removeCapturedEntry(Entry $entry): void
+    {
+        $key = "{$entry->id}:{$entry->siteId}";
+        if (!isset($this->capturedForSite[$key])) {
+            return;
+        }
+
+        [$site, $section, $url] = $this->capturedForSite[$key];
+        unset($this->capturedForSite[$key]);
+
+        $this->removeLine($site, $section, $url);
+        $this->markStale($section?->id);
+    }
+
+    /**
+     * Strip an entry's line from a site's `/llms.txt` and, given its
+     * section, that section's listing page.
+     */
+    private function removeLine(Site $site, ?Section $section, ?string $url): void
+    {
+        $url = rtrim($url ?? '', '/');
+        if ($url === '') {
+            return;
+        }
+
+        // Every listed line links the entry as `](<url>.md)`.
+        $needle = "]({$url}.md)";
+        $this->stripLines($site, null, $needle);
+        if ($section !== null) {
+            $this->stripLines($site, $section, $needle);
         }
     }
 

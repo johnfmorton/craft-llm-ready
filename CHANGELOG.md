@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An entry whose expiry date passes is now dropped from the stored `/llms.txt` and listing pages on the next request, as the documentation promises, instead of staying listed until the copy is rebuilt. Copies stored before this version pick it up when they next rebuild.
 - Deleting a section or an entry type now removes its entries from the stored `/llms.txt` and listing pages at once. Craft trashes those entries without per-entry events, so they used to stay listed until the copies were rebuilt.
+- **Delete for site** now removes the entry from that site's stored `/llms.txt` and listing page at once. It used to stay listed there until the copies were rebuilt.
 
 ## [1.16.2] - 2026-12-02
 
