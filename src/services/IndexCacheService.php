@@ -39,9 +39,9 @@ use yii\base\Component;
  * - An entry that stops being live (disabled, expired, deleted) has its
  *   line removed from the stored copies at once, rather than staying
  *   listed until the rebuild ({@see removeEntry()}). An expiry date fires
- *   no event, so each copy also records when its entries expire, and the
- *   first request after one of those moments strips the lines
- *   ({@see applyDueExpiries()}).
+ *   no event, so each copy also records when its entries expire; from that
+ *   moment requests leave those lines out of what they serve and the copy
+ *   counts as stale, so the rebuild follows ({@see applyDueExpiries()}).
  * - With no copy at all (first request, or after clearing caches), one
  *   request builds it under a lock. Requests that arrive meanwhile wait a
  *   few seconds for that copy and otherwise get null, which the controller
@@ -90,13 +90,12 @@ class IndexCacheService extends Component
 
         $cached = $this->readServable($site, $section);
         if ($cached !== null) {
-            $cached = $this->applyDueExpiries($site, $section, $cached);
             if ($this->isStale($cached, $section)) {
                 $this->noteStaleServe($site, $section, $cached);
                 $this->queueRegeneration();
             }
 
-            return $cached['content'];
+            return $this->applyDueExpiries($cached)['content'];
         }
 
         $mutex = Craft::$app->getMutex();
@@ -105,14 +104,14 @@ class IndexCacheService extends Component
         if (!$mutex->acquire($lock, self::COLD_WAIT)) {
             $cached = $this->readServable($site, $section);
 
-            return $cached !== null ? $this->applyDueExpiries($site, $section, $cached)['content'] : null;
+            return $cached !== null ? $this->applyDueExpiries($cached)['content'] : null;
         }
 
         try {
             // Whoever held the lock may have just stored a copy.
             $cached = $this->readServable($site, $section);
             if ($cached !== null) {
-                return $this->applyDueExpiries($site, $section, $cached)['content'];
+                return $this->applyDueExpiries($cached)['content'];
             }
 
             // A gateway timeout doesn't stop PHP, so the build still
@@ -357,21 +356,26 @@ class IndexCacheService extends Component
         $content = $this->build($site, $section);
         [$expiries, $recheckAt] = $this->findUpcomingExpiries($site, $section, $generatedAt);
 
-        $this->writeCache($site, $section, [
+        // An entry that expired while the build ran is already due.
+        $cached = $this->applyDueExpiries([
             'content' => $content,
             'generatedAt' => $generatedAt,
             'expiries' => $expiries,
             'recheckAt' => $recheckAt,
         ]);
 
-        return $content;
+        $this->writeCache($site, $section, $cached);
+
+        return $cached['content'];
     }
 
     /**
-     * Live entries in an index's scope with an expiry date still ahead, as
-     * `[timestamp, line needle]` pairs, soonest first, matched the way
-     * {@see removeEntry()} matches lines. Over-including is harmless: a
-     * needle that isn't in the copy strips nothing.
+     * Entries in an index's scope whose expiry date is later than the build's
+     * start, as `[timestamp, line needle]` pairs, soonest first, matched the
+     * way {@see removeEntry()} matches lines. That includes pending entries,
+     * and ones that expired while the build ran, which the build may already
+     * have listed. Over-including is harmless: a needle that isn't in the copy
+     * strips nothing.
      *
      * @return array{0: list<array{0: float, 1: string}>, 1: float|null} The
      * expiries, and when to treat the copy as stale because more expiries
@@ -381,7 +385,7 @@ class IndexCacheService extends Component
     {
         $query = Entry::find()
             ->site($site)
-            ->status(Entry::STATUS_LIVE)
+            ->status([Entry::STATUS_LIVE, Entry::STATUS_PENDING, Entry::STATUS_EXPIRED])
             // ATOM carries its offset; a bare date string would be read in
             // the site's timezone.
             ->expiryDate('> ' . (new \DateTime())->setTimestamp((int) floor($after))->format(\DateTimeInterface::ATOM))
@@ -410,26 +414,35 @@ class IndexCacheService extends Component
     }
 
     /**
-     * Strip the lines of entries whose expiry date has passed since the copy
-     * was built, and store the result, so they drop out at once instead of
-     * at the next rebuild.
+     * Leave out the lines of entries whose expiry date has passed, so they
+     * drop out at once instead of at the next rebuild. Only what is served
+     * changes, never the stored copy: writing it back here could overwrite a
+     * newer copy or an edit's {@see stripLines()}. {@see isStale()} counts a
+     * copy with a due expiry as stale, so the rebuild replaces it.
      *
      * @param array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null} $cached
      * @return array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null}
      */
-    private function applyDueExpiries(Site $site, ?Section $section, array $cached): array
+    private function applyDueExpiries(array $cached): array
     {
-        $now = microtime(true);
-        if ($cached['expiries'] === [] || $cached['expiries'][0][0] > $now) {
+        if (!$this->hasDueExpiry($cached)) {
             return $cached;
         }
 
+        $now = microtime(true);
         $due = array_filter($cached['expiries'], fn(array $expiry): bool => $expiry[0] <= $now);
         $cached['expiries'] = array_values(array_filter($cached['expiries'], fn(array $expiry): bool => $expiry[0] > $now));
         $cached['content'] = $this->withoutLines($cached['content'], array_column($due, 1));
-        $this->writeCache($site, $section, $cached);
 
         return $cached;
+    }
+
+    /**
+     * @param array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null} $cached
+     */
+    private function hasDueExpiry(array $cached): bool
+    {
+        return $cached['expiries'] !== [] && $cached['expiries'][0][0] <= microtime(true);
     }
 
     /**
@@ -545,8 +558,28 @@ class IndexCacheService extends Component
             return;
         }
 
-        $cached['content'] = $this->withoutLines($cached['content'], [$needle]);
-        $this->writeCache($site, $section, $cached);
+        // Under the build lock, so a build storing its copy, or another
+        // strip, can't land between the read and the write and have one
+        // undo the other. A build longer than the wait finishes first and
+        // may store the line again; markStale() has already made that copy
+        // stale, so the rebuild after it drops the line.
+        $mutex = Craft::$app->getMutex();
+        $lock = $this->getLockName($site, $section);
+        $locked = $mutex->acquire($lock, self::COLD_WAIT);
+
+        try {
+            $cached = $this->readCache($site, $section);
+            if ($cached === null || !str_contains($cached['content'], $needle)) {
+                return;
+            }
+
+            $cached['content'] = $this->withoutLines($cached['content'], [$needle]);
+            $this->writeCache($site, $section, $cached);
+        } finally {
+            if ($locked) {
+                $mutex->release($lock);
+            }
+        }
     }
 
     /**
@@ -559,6 +592,12 @@ class IndexCacheService extends Component
     {
         $ttl = LlmReady::getInstance()->getSettings()->cacheTtl;
         if ($cached['generatedAt'] + $ttl < microtime(true)) {
+            return true;
+        }
+
+        // An entry it lists has expired: served without that line until the
+        // rebuild replaces the copy.
+        if ($this->hasDueExpiry($cached)) {
             return true;
         }
 
