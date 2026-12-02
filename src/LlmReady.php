@@ -510,14 +510,20 @@ class LlmReady extends Plugin
      * Craft applies to site controllers: the system is live, the request has
      * a valid site token, or the user may access the site while it's offline.
      *
-     * On Craft 6 the system is offline while Laravel is in maintenance mode,
-     * and Craft's own middleware applies these rules to every Craft route
-     * before plugin code runs. A request that gets here was let in, so it
-     * isn't checked again (and the deprecated `getIsLive()` isn't called).
+     * On Craft 6 the system is offline while Laravel is in maintenance mode
+     * (the adapter's `getIsLive()` is deprecated). Craft's middleware already
+     * keeps out visitors it wouldn't let see the site, but this doesn't rely
+     * on running after it: while maintenance mode is on, nobody gets Markdown.
+     * A user Craft lets in then sees the HTML page instead.
      */
     private function canAccessSite(): bool
     {
-        if (self::isCraft6() || Craft::$app->getIsLive()) {
+        if (self::isCraft6()) {
+            // Laravel's app() helper: Craft 5 doesn't have it, hence the call by name.
+            return !\call_user_func('app')->isDownForMaintenance();
+        }
+
+        if (Craft::$app->getIsLive()) {
             return true;
         }
 
