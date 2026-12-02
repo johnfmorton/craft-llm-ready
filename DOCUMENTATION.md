@@ -101,7 +101,9 @@ When no dedicated LLM template is configured for a section, LLM Ready renders th
 4. Converts the remaining HTML to Markdown using the [league/html-to-markdown](https://github.com/thephpleague/html-to-markdown) library, and decodes the HTML entities it leaves in text (`&amp;`, `&quot;`). `&lt;` and `&gt;` stay encoded, so literal text such as `&lt;div&gt;` doesn't become a tag, and code is left as written.
 5. Prepends YAML front matter with entry metadata.
 
-If the template fails to render (e.g., a missing template or a Twig error), LLM Ready falls back to extracting content directly from common entry field handles (`body`, `content`, `text`, `description`, `summary`).
+If the template fails to render (e.g., a missing template or a Twig error), LLM Ready falls back to extracting content directly from common entry field handles (`body`, `content`, `text`, `description`, `summary`). That fallback isn't cached, so the template is tried again on the next request.
+
+A template that answers the request itself is not a render failure. If it refuses the visitor or sends them elsewhere (`{% exit 403 %}`, `{% exit 404 %}`, `{% requirePermission %}`, `{% requireLogin %}` or `{% redirect %}`), the `.md` URL and content negotiation give the same response, so the Markdown copy is no more open than the page.
 
 ### Choosing which elements are removed
 

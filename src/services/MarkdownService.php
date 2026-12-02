@@ -20,8 +20,10 @@ use johnfmorton\llmready\LlmReady;
 use johnfmorton\llmready\models\Settings;
 use League\HTMLToMarkdown\HtmlConverter;
 use yii\base\Component;
+use yii\base\ExitException;
 use yii\caching\TagDependency;
 use yii\helpers\Html;
+use yii\web\HttpException;
 
 /**
  * Handles Markdown conversion and rendering
@@ -185,13 +187,14 @@ class MarkdownService extends Component
         }
 
         // Check for dedicated LLM template
+        $fellBack = false;
         $sectionConfig = $this->getSectionConfig($entry->sectionId, $site->id);
         $llmTemplate = $sectionConfig['llmTemplate'] ?? null;
 
         if ($llmTemplate) {
             $markdown = $this->renderLlmTemplate($entry, $llmTemplate);
         } else {
-            $markdown = $this->convertEntryHtmlToMarkdown($entry, $site);
+            $markdown = $this->convertEntryHtmlToMarkdown($entry, $site, $fellBack);
         }
 
         // Prepend front matter
@@ -201,7 +204,9 @@ class MarkdownService extends Component
         // Cache the result. Tagged by section, so a section setting that
         // changes how its entries render (its label, its template) can drop
         // them without waiting for each entry to be saved.
-        if ($settings->cacheTtl > 0) {
+        // A fallback isn't cached: it stands in for a template that failed
+        // this once, and the next request should try the template again.
+        if ($settings->cacheTtl > 0 && !$fellBack) {
             Craft::$app->getCache()->set($cacheKey, $result, $settings->cacheTtl, new TagDependency([
                 'tags' => [self::CACHE_TAG, $this->getSectionCacheTag($entry->sectionId)],
             ]));
@@ -294,9 +299,10 @@ class MarkdownService extends Component
     }
 
     /**
-     * Convert an entry's rendered HTML to Markdown
+     * Convert an entry's rendered HTML to Markdown. `$fellBack` is set when
+     * the template failed and the basic field fallback was used instead.
      */
-    private function convertEntryHtmlToMarkdown(Entry $entry, Site $site): string
+    private function convertEntryHtmlToMarkdown(Entry $entry, Site $site, bool &$fellBack = false): string
     {
         // Render the entry's normal template
         $route = $entry->getRoute();
@@ -326,7 +332,18 @@ class MarkdownService extends Component
                 'entry' => $entry,
             ], View::TEMPLATE_MODE_SITE);
         } catch (\Throwable $e) {
+            // The template answered the request itself: a 403 or 404 from
+            // `{% exit %}`, `{% requirePermission %}` or `{% requireLogin %}`,
+            // or a redirect. Give the visitor that answer, as the HTML page
+            // does. Twig wraps it in a RuntimeError, so look down the chain.
+            for ($previous = $e; $previous !== null; $previous = $previous->getPrevious()) {
+                if ($previous instanceof HttpException || $previous instanceof ExitException) {
+                    throw $previous;
+                }
+            }
+
             Craft::warning("LLM Ready: Failed to render template '{$template}' for entry {$entry->id}: {$e->getMessage()}", __METHOD__);
+            $fellBack = true;
 
             return $this->buildBasicMarkdown($entry);
         }

@@ -378,6 +378,14 @@ class LlmReady extends Plugin
             \yii\web\Application::class,
             \yii\web\Application::EVENT_BEFORE_ACTION,
             function(ActionEvent $event) {
+                // Craft renders its error page through an action too. When
+                // the entry's template answered with a 403 or 404, rendering
+                // it again for the error page would throw inside the error
+                // handler, so leave the error page alone.
+                if ($event->action->getUniqueId() === Craft::$app->getErrorHandler()->errorAction) {
+                    return;
+                }
+
                 $markdown = $this->negotiatedMarkdown();
                 if ($markdown === null) {
                     return;

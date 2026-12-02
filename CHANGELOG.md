@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Content negotiation (`Accept: text/markdown`) now respects Craft's offline mode. While the system is offline, the request gets Craft's offline response unless the visitor may access the site then: a user with the "Access the site when the system is off" permission, or a request with a valid site token.
 - The Markdown alternate (`<link rel="alternate">` tag and `Link` header) is now advertised only where the `.md` URL is actually served: for a live, included entry, or during a control panel preview. Craft's error and offline pages no longer carry one.
 - An entry whose URL a module's `EVENT_SET_ROUTE` handler sends to a controller is no longer served as Markdown, listed in `/llms.txt` or listing pages, or advertised, so the controller decides who sees it.
+- When an entry's template answers the request itself with `{% exit %}`, `{% requirePermission %}`, `{% requireLogin %}` or `{% redirect %}`, its `.md` URL and content negotiation now give that same response instead of falling back to the entry's field content. The field fallback is still used for genuine render errors, and is no longer cached.
+- Content negotiation no longer runs while Craft renders its error page, which could turn a template's 403 or 404 into a 500.
 - During a control panel preview, the advertised Markdown alternate now points to `entry.md?token=…` instead of appending `.md` to the end of the preview query string.
 
 ## [1.15.0] - 2026-11-18
