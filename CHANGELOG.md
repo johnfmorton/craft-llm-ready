@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-02
+
 ### Fixed
 
 - Entry Markdown is now cached only for guests viewing a live entry. A logged-in visitor's render, which can include what their template shows only to them, and a preview render are no longer stored, and a `.md` response for either is sent with `Cache-Control: private, no-store`.
@@ -407,7 +409,8 @@ _These fixes were surfaced by an independent security review of the plugin. Than
 - Permission checks on all Markdown endpoints — logged-in users without view permission receive a 403
 - Template path traversal protection and XPath injection prevention
 
-[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.0...HEAD
+[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.1...HEAD
+[1.16.1]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.14.0...v1.14.1
