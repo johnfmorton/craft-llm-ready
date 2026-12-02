@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-02
+
 ### Fixed
 
 - An entry's `.md` URL now treats a request as a control panel preview only when it carries a valid Craft preview token for that entry. Disabled, pending and expired entries are served as Markdown only to genuine previews.
@@ -395,7 +397,9 @@ _These fixes were surfaced by an independent security review of the plugin. Than
 - Permission checks on all Markdown endpoints — logged-in users without view permission receive a 403
 - Template path traversal protection and XPath injection prevention
 
-[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.14.1...HEAD
+[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.15.0...v1.16.0
+[1.15.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.12.0...v1.13.0
