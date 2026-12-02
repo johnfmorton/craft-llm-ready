@@ -105,7 +105,16 @@ class MarkdownController extends Controller
 
         $site = Craft::$app->getSites()->getCurrentSite();
 
-        return $this->redirect($site->getBaseUrl() . 'llms.txt', 301);
+        // Relative, so the target never carries a host taken from the request.
+        // Set directly: Yii's redirect() would make it absolute again, using
+        // the request's host.
+        $basePath = rtrim((string) parse_url((string) $site->getBaseUrl(), PHP_URL_PATH), '/');
+
+        $response = Craft::$app->getResponse();
+        $response->setStatusCode(301);
+        $response->getHeaders()->set('Location', $basePath . '/llms.txt');
+
+        return $response;
     }
 
     /**

@@ -761,6 +761,8 @@ The cache TTL is configurable in the plugin settings. Set to `0` to disable cach
 
 Only guest renders of live entries are cached. A logged-in visitor's render can include what their template shows only to them (anything inside `{% if currentUser %}`), and a preview shows unpublished content, so those are rendered on every request, never stored, and sent with `Cache-Control: private, no-store`. Logged-in requests for `.md` URLs are usually a small share of traffic, but they do cost a full render each time.
 
+Nothing is cached on a site whose base URL comes from Craft's `@web` alias while Craft sets `@web` from each request's Host header (no `@web` alias in `config/general.php`). There, every absolute URL in the Markdown, `/llms.txt` and listing pages depends on that header, so a copy built for one request with a forged Host would be served to everyone. Instead, each request builds what it serves, and the plugin settings page shows a warning. To turn caching back on, give the site an absolute base URL (or an environment variable holding one, such as `$PRIMARY_SITE_URL`), or set `@web` explicitly. Setting Craft's `trustedHosts` and having your web server reject unknown hosts is good practice either way.
+
 ### How /llms.txt and listing pages are cached
 
 `/llms.txt` and the section listing pages (`/blog.md`) are index files: each lists many entries, and with SEOmatic every listed entry needs its meta resolved. On a large site, building one can take longer than a gateway or load balancer will wait, so requests don't build them when a copy exists:

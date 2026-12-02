@@ -14,6 +14,14 @@
 {%- endmacro %}
 {% from _self import configWarning %}
 
+{% if hostDerivedSites ?? [] %}
+    <div class="warning with-icon" style="margin-bottom: 24px;">
+        {{ 'The base URL of {sites} comes from the `@web` alias, which Craft sets from each request’s Host header. LLM Ready won’t cache Markdown, `/llms.txt` or listing pages there, because a forged Host header would end up in every cached copy, so each request builds them. Set `@web` (in `config/general.php`) or give the site an absolute base URL to turn caching back on.'|t('llm-ready', {
+            sites: hostDerivedSites|join(', '),
+        })|md(inlineOnly=true) }}
+    </div>
+{% endif %}
+
 {{ forms.lightswitchField({
     label: 'Enabled',
     instructions: 'Whether LLM Ready is globally enabled.',

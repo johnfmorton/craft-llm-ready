@@ -8,6 +8,7 @@ use Craft;
 use craft\base\ElementInterface;
 use craft\elements\Entry;
 use craft\fields\PlainText;
+use craft\helpers\App;
 use craft\helpers\ElementHelper;
 use craft\models\Section;
 use craft\models\Site;
@@ -197,13 +198,53 @@ class MarkdownService extends Component
     }
 
     /**
+     * Whether a site's base URL is fixed by configuration, rather than built
+     * from an `@web` alias Craft derived from the request's Host header. With
+     * a Host-derived base URL, every absolute URL in a render depends on that
+     * header, so a copy built for one request can't be served to the next.
+     *
+     * A literal URL, or an environment variable holding one, is fixed. While
+     * `@web` is request-derived, anything else (an alias, an alias of an
+     * alias) on the same host as `@web` is treated as derived from it. A host
+     * that can't be read on either side fails closed.
+     */
+    public function hasFixedBaseUrl(Site $site): bool
+    {
+        $request = Craft::$app->getRequest();
+
+        // A console or queue process has no Host header to forge.
+        if (!$request instanceof \craft\web\Request || !$request->isWebAliasSetDynamically) {
+            return true;
+        }
+
+        $raw = trim((string) $site->getBaseUrl(false));
+        if (preg_match('#^\$\{?(\w+)\}?$#', $raw, $m)) {
+            $raw = trim((string) App::env($m[1]));
+        }
+        if (preg_match('#^https?://[^$@]+$#i', $raw)) {
+            return true;
+        }
+
+        $webHost = parse_url((string) Craft::getAlias('@web', false), PHP_URL_HOST);
+        $baseHost = parse_url((string) $site->getBaseUrl(), PHP_URL_HOST);
+
+        if (!is_string($webHost) || $webHost === '' || !is_string($baseHost) || $baseHost === '') {
+            return false;
+        }
+
+        return strcasecmp($webHost, $baseHost) !== 0;
+    }
+
+    /**
      * Render Markdown for an entry
      */
     public function renderMarkdown(Entry $entry, Site $site): string
     {
         $settings = LlmReady::getInstance()->getSettings();
         $cacheKey = $this->getCacheKey($entry, $site);
-        $useCache = $settings->cacheTtl > 0 && $this->isSharedRender($entry);
+        $useCache = $settings->cacheTtl > 0
+            && $this->isSharedRender($entry)
+            && $this->hasFixedBaseUrl($site);
 
         // Check cache
         if ($useCache) {

@@ -194,6 +194,15 @@ class LlmReady extends Plugin
             'settings' => $this->getSettings(),
             'sectionData' => $sectionData,
             'cacheCheck' => $this->cacheDetectionService->getCheckData(),
+            // Sites whose base URL comes from the request's Host header: their
+            // Markdown and index files are built on every request, uncached.
+            'hostDerivedSites' => array_values(array_map(
+                fn($site) => $site->getName(),
+                array_filter(
+                    Craft::$app->getSites()->getAllSites(),
+                    fn($site) => !$this->markdownService->hasFixedBaseUrl($site),
+                ),
+            )),
             'configOverrides' => $configOverrides,
             // Craft 6 keeps config files in config/craft/.
             'configFile' => self::isCraft6() ? 'config/craft/llm-ready.php' : 'config/llm-ready.php',

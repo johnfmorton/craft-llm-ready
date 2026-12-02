@@ -70,7 +70,11 @@ class IndexCacheService extends Component
      */
     public function get(Site $site, ?Section $section = null): ?string
     {
-        if (LlmReady::getInstance()->getSettings()->cacheTtl <= 0) {
+        // With a Host-derived base URL, a stored copy would carry whatever
+        // host the request that built it sent; build each one instead.
+        if (LlmReady::getInstance()->getSettings()->cacheTtl <= 0
+            || !LlmReady::getInstance()->markdownService->hasFixedBaseUrl($site)
+        ) {
             return $this->build($site, $section);
         }
 

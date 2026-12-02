@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Entry Markdown is now cached only for guests viewing a live entry. A logged-in visitor's render, which can include what their template shows only to them, and a preview render are no longer stored, and a `.md` response for either is sent with `Cache-Control: private, no-store`.
+- On a site whose base URL comes from a request-derived `@web` alias, entry Markdown, `/llms.txt` and listing pages are no longer cached, since their URLs follow each request's Host header. The plugin settings page warns about this configuration. Set `@web` or an absolute base URL to keep caching.
+- `/.well-known/llms.txt` now redirects with a relative `Location` (`/llms.txt`).
 
 ## [1.16.0] - 2026-12-02
 
