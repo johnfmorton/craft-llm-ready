@@ -241,6 +241,54 @@ class IndexCacheService extends Component
     }
 
     /**
+     * Delete stored copies outright, for changes that remove many entries at
+     * once without per-entry events: every site's `/llms.txt`, plus the
+     * listing pages of `$section` (which may no longer exist), or of every
+     * section when `$allListings` is set. The next request builds a fresh
+     * copy, and a rebuild is queued so it is usually ready first.
+     *
+     * Each copy is deleted under its build lock, so a build that began
+     * before the change can't store its copy afterwards. A build longer than
+     * the wait stores it anyway; the markStale() that follows makes it stale,
+     * so the queued rebuild replaces it.
+     */
+    public function dropCopies(?Section $section = null, bool $allListings = false): void
+    {
+        $sections = $allListings ? Craft::$app->getEntries()->getAllSections() : [];
+        if ($section !== null) {
+            $sections[] = $section;
+        }
+
+        foreach (Craft::$app->getSites()->getAllSites() as $site) {
+            $this->dropCopy($site, null);
+            foreach ($sections as $listingSection) {
+                $this->dropCopy($site, $listingSection);
+            }
+        }
+
+        // After the drop, so the queued rebuild can't run first and have its
+        // fresh copy deleted.
+        $this->markStale();
+    }
+
+    private function dropCopy(Site $site, ?Section $section): void
+    {
+        $mutex = Craft::$app->getMutex();
+        $lock = $this->getLockName($site, $section);
+        $locked = $mutex->acquire($lock, self::COLD_WAIT);
+
+        try {
+            $key = $this->getCacheKey($site, $section);
+            Craft::$app->getCache()->delete($key);
+            Craft::$app->getCache()->delete($key . ':staleSince');
+        } finally {
+            if ($locked) {
+                $mutex->release($lock);
+            }
+        }
+    }
+
+    /**
      * Mark indexes out of date and queue a rebuild: every site's `/llms.txt`,
      * and, given a section, that section's listing pages. The current copies
      * keep being served until the rebuild replaces them, so a burst of saves

@@ -13,13 +13,16 @@ use craft\elements\GlobalSet;
 use craft\errors\SiteNotFoundException;
 use craft\events\ConfigEvent;
 use craft\events\DeleteSiteEvent;
+use craft\events\EntryTypeEvent;
 use craft\events\ModelEvent;
 use craft\events\RegisterComponentTypesEvent;
 use craft\events\RegisterUrlRulesEvent;
 use craft\events\RegisterUserPermissionsEvent;
+use craft\events\SectionEvent;
 use craft\events\TemplateEvent;
 use craft\models\Site;
 use craft\services\Dashboard;
+use craft\services\Entries;
 use craft\services\Sites;
 use craft\services\UserPermissions;
 use craft\services\Utilities;
@@ -861,6 +864,27 @@ class LlmReady extends Plugin
                 /** @var Entry $entry */
                 $entry = $event->sender;
                 $this->markdownService->invalidateEntryCache($entry, true);
+            },
+        );
+
+        // Deleting a section or entry type trashes its entries in bulk,
+        // without the per-entry events above, so their lines would stay in
+        // the stored copies until the TTL. Drop the copies instead: a
+        // rebuild is simpler than finding every trashed entry's line. An
+        // entry type can belong to any section, so it drops every copy.
+        Event::on(
+            Entries::class,
+            Entries::EVENT_AFTER_DELETE_SECTION,
+            function(SectionEvent $event) {
+                $this->indexCacheService->dropCopies($event->section);
+            },
+        );
+
+        Event::on(
+            Entries::class,
+            Entries::EVENT_AFTER_DELETE_ENTRY_TYPE,
+            function(EntryTypeEvent $event) {
+                $this->indexCacheService->dropCopies(null, true);
             },
         );
 
