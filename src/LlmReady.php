@@ -62,7 +62,7 @@ class LlmReady extends Plugin
     public const PERMISSION_VIEW_ANALYTICS = 'llm-ready:viewAnalytics';
     public const PERMISSION_PURGE_ANALYTICS = 'llm-ready:purgeAnalytics';
 
-    public string $schemaVersion = '1.5.0';
+    public string $schemaVersion = '1.6.0';
     public bool $hasCpSettings = true;
     public bool $hasCpSection = true;
 
@@ -499,7 +499,7 @@ class LlmReady extends Plugin
                 $element->getCanonicalId(),
                 'negotiated',
                 $this->analyticsService->identifyBot($request),
-                $request->getPathInfo() ?: '__home__',
+                $element->uri !== null && $element->uri !== '' ? $element->uri : '__home__',
             );
         }
 

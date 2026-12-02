@@ -735,6 +735,8 @@ The analytics dashboard groups requests into four types:
 | **llmstxt** | A request for the `/llms.txt` site index file. |
 | **negotiated** | A request for a normal URL where the client sent an `Accept: text/markdown` HTTP header, and the plugin responded with Markdown instead of HTML. Some AI tools use this approach rather than appending `.md` to URLs. |
 
+The path shown for each request is the one that was served, not the URL as the client wrote it: the entry's URI, the section's listing URI, or `llms.txt`. Requests that reach the same content by different URLs (with or without `.md`, through `index.php`, or with a query string) are counted together.
+
 ### What `direct` means
 
 The bot breakdown labels a request `direct` when the `User-Agent` header that reached Craft was either empty or contained none of the strings in the effective bot list (see [Known AI bot user-agents](#known-ai-bot-user-agents)). It is a catch-all for "not a bot we recognise", not "a person typed the URL into a browser". Monitoring tools, scrapers and newer AI fetchers that aren't in the list all land here. If `direct` dominates your dashboard, your web server's access log filtered to `.md` and `llms.txt` requests shows the real user-agents, and any you want named can be added with `additionalBotUserAgents`.

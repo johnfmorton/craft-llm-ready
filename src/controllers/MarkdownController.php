@@ -85,7 +85,7 @@ class MarkdownController extends Controller
                 null,
                 'llmstxt',
                 $plugin->analyticsService->identifyBot(Craft::$app->getRequest()),
-                Craft::$app->getRequest()->getPathInfo(),
+                'llms.txt',
             );
         }
 
@@ -162,7 +162,7 @@ class MarkdownController extends Controller
                 $entry->getCanonicalId(),
                 'entry',
                 $plugin->analyticsService->identifyBot(Craft::$app->getRequest()),
-                Craft::$app->getRequest()->getPathInfo(),
+                (string) $entry->uri,
             );
         }
 
@@ -203,7 +203,7 @@ class MarkdownController extends Controller
                 null,
                 'listing',
                 $plugin->analyticsService->identifyBot(Craft::$app->getRequest()),
-                Craft::$app->getRequest()->getPathInfo(),
+                (string) $markdownService->getListingBaseUri($section, $site),
             );
         }
 

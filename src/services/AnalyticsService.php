@@ -36,13 +36,14 @@ class AnalyticsService extends Component
         $record->siteId = $siteId;
         $record->entryId = $entryId;
         $record->requestType = $requestType;
-        $record->botName = $botName;
+        // Clamped to their columns, so an over-long value can't fail the save.
+        $record->botName = mb_substr($botName, 0, 100);
         // Normalize path: strip .md suffix so entries accessed via .md URLs
         // and content negotiation are grouped together
         if (str_ends_with($requestPath, '.md') && $requestPath !== 'llms.txt') {
             $requestPath = substr($requestPath, 0, -3);
         }
-        $record->requestPath = $requestPath;
+        $record->requestPath = mb_substr($requestPath, 0, 500);
         $record->dateCreated = Db::prepareDateForDb(new \DateTime());
         $record->save(false);
     }

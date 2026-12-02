@@ -515,12 +515,14 @@
                 mdLink.textContent = row.requestPath;
             }
             mdLink.target = '_blank';
+            mdLink.rel = 'noopener';
             container.appendChild(mdLink);
 
             if (row.cpEditUrl) {
                 var editLink = document.createElement('a');
                 editLink.href = row.cpEditUrl;
                 editLink.target = '_blank';
+                editLink.rel = 'noopener';
                 editLink.title = 'Edit entry';
                 editLink.className = 'light';
                 editLink.style.marginLeft = '4px';

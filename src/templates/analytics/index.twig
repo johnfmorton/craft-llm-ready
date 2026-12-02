@@ -157,21 +157,24 @@
                         <tr><td colspan="3" class="zilch">No data yet.</td></tr>
                     {% else %}
                         {% for row in data.mostAccessedPages %}
+                            {# Built on the site's base URL, never from requestPath alone,
+                               so a stored path can't choose the link's scheme or host. #}
+                            {% set siteBase = siteUrl()|trim('/', 'right') ~ '/' %}
                             {% if row.requestPath == '__home__' %}
-                                {% set mdUrl = siteUrl() %}
+                                {% set mdUrl = siteBase %}
                                 {% set displayPath = 'Homepage' %}
                             {% elseif row.requestPath == 'llms.txt' %}
-                                {% set mdUrl = siteUrl(row.requestPath) %}
+                                {% set mdUrl = siteBase ~ 'llms.txt' %}
                                 {% set displayPath = row.requestPath %}
                             {% else %}
-                                {% set mdUrl = siteUrl(row.requestPath ~ '.md') %}
+                                {% set mdUrl = siteBase ~ row.requestPath|trim('/', 'left') ~ '.md' %}
                                 {% set displayPath = row.requestPath %}
                             {% endif %}
                             <tr>
                                 <td>
-                                    <a href="{{ mdUrl }}" target="_blank">{{ displayPath }}</a>
+                                    <a href="{{ mdUrl }}" target="_blank" rel="noopener">{{ displayPath }}</a>
                                     {% if row.cpEditUrl %}
-                                        <a href="{{ row.cpEditUrl }}" target="_blank" title="Edit entry" class="light" style="margin-left: 4px;">&#9998;</a>
+                                        <a href="{{ row.cpEditUrl }}" target="_blank" rel="noopener" title="Edit entry" class="light" style="margin-left: 4px;">&#9998;</a>
                                     {% endif %}
                                 </td>
                                 <td>{{ row.requestType }}</td>
