@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Analytics now records the path that was served (the entry's URI, the section's listing URI, or `llms.txt`) rather than the raw request path, and the dashboard builds its links on the site's base URL. A migration removes stored request paths that begin with a URL scheme. Dashboard links open with `rel="noopener"`.
 - The LLM Ready Analytics widget now reports on the same site as the analytics dashboard: the current site if the user can edit it, otherwise their first editable site. Users who can't edit any site no longer see the widget. Before, it always showed the primary site.
 - Purging from the analytics dashboard now removes old data only for the sites the user can edit. The `llm-ready/analytics/purge` console command still purges every site.
+- The cache probe now requests only this install's own site URLs or hosts whose every address is public. It refuses loopback, private, link-local and reserved addresses, checks each redirect the same way (up to three), and connects to the address it checked. Failed requests show a short reason instead of the transport's error text, which goes to the log.
 
 ## [1.16.0] - 2026-12-02
 

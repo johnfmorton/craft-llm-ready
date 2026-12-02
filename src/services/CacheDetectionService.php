@@ -10,7 +10,12 @@ use craft\helpers\Db;
 use craft\helpers\Json;
 use craft\web\Request;
 use DateTime;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
+use johnfmorton\llmready\LlmReady;
 use johnfmorton\llmready\records\CacheCheckRecord;
+use Psr\Http\Message\ResponseInterface;
 use yii\base\Component;
 
 /**
@@ -105,6 +110,9 @@ class CacheDetectionService extends Component
      * diagnostic would cause the bug it is diagnosing. A browser-UA probe
      * can only ever cause HTML to be cached, which is harmless.
      */
+    /** Redirects the probe follows, each one checked like the first URL. */
+    private const PROBE_MAX_REDIRECTS = 3;
+
     private const PROBE_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
     /**
@@ -387,6 +395,139 @@ class CacheDetectionService extends Component
     }
 
     /**
+     * GET a probe URL, following up to PROBE_MAX_REDIRECTS redirects by hand.
+     * Every URL, the first and each redirect target, must pass
+     * {@see resolveProbeTarget()}, and the connection goes to the address
+     * that was checked, so a DNS answer that changes between the check and
+     * the request can't redirect it.
+     *
+     * @throws ProbeTargetException if a URL may not be probed.
+     */
+    private function fetchProbeUrl(\GuzzleHttp\ClientInterface $client, string $url): ResponseInterface
+    {
+        for ($hop = 0; ; $hop++) {
+            $options = [];
+            $pin = $this->resolveProbeTarget($url);
+            if ($pin !== null) {
+                $options['curl'] = [CURLOPT_RESOLVE => [$pin]];
+            }
+
+            $response = $client->request('GET', $url, $options);
+            $location = $response->getHeaderLine('Location');
+
+            if ($response->getStatusCode() < 300 || $response->getStatusCode() >= 400 || $location === '') {
+                return $response;
+            }
+
+            if ($hop >= self::PROBE_MAX_REDIRECTS) {
+                throw new ProbeTargetException('The probe URL redirected too many times.');
+            }
+
+            $url = (string) UriResolver::resolve(new Uri($url), new Uri($location));
+        }
+    }
+
+    /**
+     * Check that a URL may be probed: one of this install's own site URLs
+     * (same scheme, host and port, and a base URL fixed by configuration), or
+     * a host whose every address is public. Loopback, private, link-local and
+     * reserved addresses are refused, so the probe can't be used to reach
+     * services on the server's own network.
+     *
+     * @return string|null A cURL `host:port:address` pin for a public host,
+     * or null when no pin is needed (own site, or an IP literal).
+     * @throws ProbeTargetException if the URL may not be probed.
+     */
+    private function resolveProbeTarget(string $url): ?string
+    {
+        $parts = parse_url($url);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
+
+        if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
+            throw new ProbeTargetException('The probe URL must be a full http:// or https:// URL.');
+        }
+
+        $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+
+        if ($this->isOwnSiteUrl($scheme, $host, $port)) {
+            return null;
+        }
+
+        $refused = new ProbeTargetException(
+            'The probe can only request this site’s own URLs or public addresses, and that host resolves to a private, loopback or reserved address.'
+        );
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            if (!$this->isPublicIp($host)) {
+                throw $refused;
+            }
+
+            return null;
+        }
+
+        $addresses = gethostbynamel($host) ?: [];
+        foreach (@dns_get_record($host, DNS_AAAA) ?: [] as $record) {
+            if (isset($record['ipv6'])) {
+                $addresses[] = $record['ipv6'];
+            }
+        }
+
+        if ($addresses === []) {
+            throw new ProbeTargetException('The probe couldn’t resolve that host name.');
+        }
+
+        foreach ($addresses as $address) {
+            if (!$this->isPublicIp($address)) {
+                throw $refused;
+            }
+        }
+
+        $pinned = str_contains($addresses[0], ':') ? "[{$addresses[0]}]" : $addresses[0];
+
+        return "{$host}:{$port}:{$pinned}";
+    }
+
+    private function isPublicIp(string $ip): bool
+    {
+        // IPv4-mapped IPv6 (::ffff:127.0.0.1) is judged by its IPv4 address.
+        if (preg_match('/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i', $ip, $m)) {
+            $ip = $m[1];
+        }
+
+        return filter_var(
+            $ip,
+            FILTER_VALIDATE_IP,
+            FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_GLOBAL_RANGE,
+        ) !== false;
+    }
+
+    /**
+     * Whether scheme, host and port match one of this install's sites. A
+     * base URL taken from the request's Host header doesn't count, since the
+     * user could choose it.
+     */
+    private function isOwnSiteUrl(string $scheme, string $host, int $port): bool
+    {
+        $markdownService = LlmReady::getInstance()->markdownService;
+
+        foreach (Craft::$app->getSites()->getAllSites() as $site) {
+            $baseUrl = (string) $site->getBaseUrl();
+            $siteScheme = strtolower((string) parse_url($baseUrl, PHP_URL_SCHEME));
+            $siteHost = strtolower(trim((string) parse_url($baseUrl, PHP_URL_HOST), '[]'));
+            $sitePort = (int) (parse_url($baseUrl, PHP_URL_PORT) ?? ($siteScheme === 'https' ? 443 : 80));
+
+            if ($siteScheme === $scheme && $siteHost === $host && $sitePort === $port
+                && $markdownService->hasFixedBaseUrl($site)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Tier 3: the active probe — the only tier that produces actual proof.
      *
      * Requests a URL twice with a browser User-Agent and inspects the second
@@ -450,7 +591,8 @@ class CacheDetectionService extends Component
             $client = Craft::createGuzzleClient([
                 'connect_timeout' => 5,
                 'timeout' => 10,
-                'allow_redirects' => ['max' => 3],
+                // Followed by hand in fetchProbeUrl(), so every hop is checked.
+                'allow_redirects' => false,
                 'http_errors' => false,
                 'headers' => [
                     'User-Agent' => self::PROBE_USER_AGENT,
@@ -461,14 +603,30 @@ class CacheDetectionService extends Component
             // Two requests to the identical URL: the first may warm the
             // cache, the second is the one that can prove a HIT. No
             // cache-buster — that would defeat the test.
-            $client->get($url);
-            $response = $client->get($url);
-        } catch (\Throwable $e) {
+            $this->fetchProbeUrl($client, $url);
+            $response = $this->fetchProbeUrl($client, $url);
+        } catch (ProbeTargetException $e) {
             $result = [
                 'verdict' => self::PROBE_ERROR,
                 'url' => $url,
                 'evidence' => [],
-                'message' => "The probe request failed: {$e->getMessage()}",
+                'message' => $e->getMessage(),
+            ];
+            $this->persist($this->getCurrentEnvironment(), probe: $result);
+
+            return $result;
+        } catch (\Throwable $e) {
+            // The transport's own text (cURL's "Failed to connect to … port …")
+            // would tell the user which hosts and ports answer, so it goes to
+            // the log only.
+            Craft::warning("Cache probe of {$url} failed: {$e->getMessage()}", 'llm-ready');
+            $result = [
+                'verdict' => self::PROBE_ERROR,
+                'url' => $url,
+                'evidence' => [],
+                'message' => $e instanceof ConnectException
+                    ? 'The probe couldn’t reach that URL (timeout, refused connection or DNS failure).'
+                    : 'The probe request failed.',
             ];
             $this->persist($this->getCurrentEnvironment(), probe: $result);
 
