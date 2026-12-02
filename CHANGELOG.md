@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.3] - 2026-12-02
+
 ### Fixed
 
 - An entry whose expiry date passes is now dropped from the stored `/llms.txt` and listing pages on the next request, as the documentation promises, instead of staying listed until the copy is rebuilt. Copies stored before this version pick it up when they next rebuild.
@@ -424,7 +426,8 @@ _These fixes were surfaced by an independent security review of the plugin. Than
 - Permission checks on all Markdown endpoints — logged-in users without view permission receive a 403
 - Template path traversal protection and XPath injection prevention
 
-[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.2...HEAD
+[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.3...HEAD
+[1.16.3]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.2...v1.16.3
 [1.16.2]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.1...v1.16.2
 [1.16.1]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.15.0...v1.16.0
