@@ -588,6 +588,12 @@ class LlmReady extends Plugin
                     return;
                 }
 
+                // Nothing is served as Markdown to a visitor who can't see
+                // the site while it's offline, so there's nothing to advertise.
+                if (!$this->canAccessSite()) {
+                    return;
+                }
+
                 // Find the matched element
                 $path = $request->getPathInfo();
                 $site = Craft::$app->getSites()->getCurrentSite();
@@ -597,19 +603,18 @@ class LlmReady extends Plugin
                     return;
                 }
 
-                // Check if section is enabled
-                if (!$this->markdownService->isSectionEnabled($element->sectionId, $site->id)) {
+                // Advertise a Markdown alternate only where one is served: the
+                // same check as the .md route, so a non-live, noindex or
+                // excluded entry gets none. This handler also runs while
+                // Craft renders its error and offline templates, where the
+                // path can belong to an entry that isn't being shown.
+                $isPreview = $this->markdownService->isPreviewOf($element);
+                if (!$this->markdownService->canServeEntry($element, $site, $isPreview)) {
                     return;
                 }
 
                 $url = $element->getUrl();
                 if (!$url) {
-                    return;
-                }
-
-                // Don't advertise a Markdown alternate for a noindex or
-                // excluded entry — its .md URL 404s.
-                if (!$this->markdownService->isEntryIncluded($element, $site)) {
                     return;
                 }
 
@@ -622,9 +627,13 @@ class LlmReady extends Plugin
                     return;
                 }
 
-                $alternateUrl = $isHome
-                    ? rtrim($url, '/') . '/llms.txt'
-                    : rtrim($url, '/') . '.md';
+                // A preview URL carries its token in the query string, so the
+                // suffix goes on the path and the query follows it.
+                [$urlPath, $urlQuery] = array_pad(explode('?', $url, 2), 2, null);
+                $alternateUrl = ($isHome
+                    ? rtrim($urlPath, '/') . '/llms.txt'
+                    : rtrim($urlPath, '/') . '.md')
+                    . ($urlQuery !== null ? '?' . $urlQuery : '');
 
                 if ($settings->autoInjectDiscoveryTag) {
                     Craft::$app->getView()->registerLinkTag([
