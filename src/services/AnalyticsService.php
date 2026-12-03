@@ -36,13 +36,14 @@ class AnalyticsService extends Component
         $record->siteId = $siteId;
         $record->entryId = $entryId;
         $record->requestType = $requestType;
-        $record->botName = $botName;
+        // Clamped to their columns, so an over-long value can't fail the save.
+        $record->botName = mb_substr($botName, 0, 100);
         // Normalize path: strip .md suffix so entries accessed via .md URLs
         // and content negotiation are grouped together
         if (str_ends_with($requestPath, '.md') && $requestPath !== 'llms.txt') {
             $requestPath = substr($requestPath, 0, -3);
         }
-        $record->requestPath = $requestPath;
+        $record->requestPath = mb_substr($requestPath, 0, 500);
         $record->dateCreated = Db::prepareDateForDb(new \DateTime());
         $record->save(false);
     }
@@ -332,14 +333,44 @@ class AnalyticsService extends Component
     }
 
     /**
-     * Delete analytics rows older than the retention period
+     * The site to report on when none is requested: the current site if the
+     * current user can edit it, otherwise their first editable site, or null
+     * if they can edit none. Analytics reveal per-site request paths and bot
+     * activity, so a site the user can't edit is never chosen.
      */
-    public function purgeOldData(int $retentionDays): int
+    public function getDefaultSiteId(): ?int
+    {
+        $editableSiteIds = Craft::$app->getSites()->getEditableSiteIds();
+
+        if (empty($editableSiteIds)) {
+            return null;
+        }
+
+        $currentSiteId = Craft::$app->getSites()->getCurrentSite()->id;
+
+        return in_array($currentSiteId, $editableSiteIds, true) ? $currentSiteId : $editableSiteIds[0];
+    }
+
+    /**
+     * Delete analytics rows older than the retention period
+     *
+     * @param int[]|null $siteIds Limit the purge to these sites; null purges
+     * every site.
+     */
+    public function purgeOldData(int $retentionDays, ?array $siteIds = null): int
     {
         $cutoff = (new \DateTime())->modify("-{$retentionDays} days")->format('Y-m-d H:i:s');
+        $condition = ['<', 'dateCreated', $cutoff];
+
+        if ($siteIds !== null) {
+            if ($siteIds === []) {
+                return 0;
+            }
+            $condition = ['and', $condition, ['siteId' => $siteIds]];
+        }
 
         return Craft::$app->getDb()->createCommand()
-            ->delete(AnalyticsRecord::tableName(), ['<', 'dateCreated', $cutoff])
+            ->delete(AnalyticsRecord::tableName(), $condition)
             ->execute();
     }
 }

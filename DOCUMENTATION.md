@@ -38,11 +38,27 @@ Whether the setting is safe for *your* site depends on whether a shared cache si
 2. **Page caches running inside Craft (automatic).** An in-Craft page cache never sees the response's cache headers, so its configuration is read directly instead. If Blitz is installed with caching on, the check reports it — as a warning when `cacheNonHtmlResponses` is enabled (the documented Blitz setting that removes the incidental protection around non-HTML responses), or as an informational note otherwise.
 3. **Active probe (behind a button).** **Run cache probe** requests a URL twice and inspects the second response for cache-hit evidence (`Age`, `X-Cache: HIT`, `CF-Cache-Status: HIT`). A hit is the one result that constitutes proof. Azure Front Door's `X-Cache` values are read for what they mean: `TCP_HIT` is a hit, `TCP_MISS` means the route caches but missed this time, and `CONFIG_NOCACHE` means caching is switched off on the route serving that URL — Front Door is in the path, but not storing HTML. The probe always sends a browser User-Agent, never a bot one — a bot-UA probe would push the very Markdown response this feature exists to keep out of shared caches into them.
 
-The first two tiers can only see the environment they run in — which matters, because this setting is usually decided from a local copy of the site, where the local URL says nothing about production. The probe is how you cross that gap: it defaults to the current site's URL, but **point it at your production URL and it reads the live edge from wherever you are**, since all of its evidence comes from the probed server's response headers. Even without a cache hit, a `CF-Cache-Status`, `Server: cloudflare` or `Via` on the response proves a proxy fronts that site. The probe also spots page-cache evidence the passive tiers can't see remotely: Blitz announces itself in the probed site's `X-Powered-By` header, an `X-Page-Cache` header reveals an nginx-style page cache, and a `Cache-Control: s-maxage` directive means the site is built to have a shared cache storing its HTML.
+The first two tiers can only see the environment they run in — which matters, because this setting is usually decided from a local copy of the site, where the local URL says nothing about production. The probe is how you cross that gap: it defaults to the current site's URL, but **point it at your production URL and it reads the live edge from wherever you are**, since all of its evidence comes from the probed server's response headers. The probe requests only this install's own site URLs or public hosts: an address on a private, loopback, link-local or reserved range is refused, including after a redirect, so it can't be used to reach other services on the server's network. If outbound requests go through a proxy (Craft's `httpProxy` setting), the probe can't see which address the proxy reached, so it can request only this install's own URLs. Even without a cache hit, a `CF-Cache-Status`, `Server: cloudflare` or `Via` on the response proves a proxy fronts that site. The probe also spots page-cache evidence the passive tiers can't see remotely: Blitz announces itself in the probed site's `X-Powered-By` header, an `X-Page-Cache` header reveals an nginx-style page cache, and a `Cache-Control: s-maxage` directive means the site is built to have a shared cache storing its HTML.
 
 Results are stored per `CRAFT_ENVIRONMENT` (in the database, never project config — this is environment-specific state that must not sync), so the settings page in dev also shows what the last passive check found in production, and vice versa. On production, where `allowAdminChanges` is typically off and plugin settings are hidden, open the utility instead: viewing it is what records that environment's result.
 
 **The check's one hard limit: absence of evidence is not absence of a cache.** An nginx `proxy_cache`, or a Varnish configured not to announce itself, is invisible to every tier. A positive detection is confident; a negative one only ever says "nothing detected". If you know a cache sits in front of your site, trust that knowledge over the check.
+
+## Craft CMS 6
+
+LLM Ready runs on Craft CMS 6 (beta) as well as Craft 5, from the same release, through Craft's [Yii2 adapter](https://craftcms.com/docs/6.x/extend/adapter.html). Everything works the same way; a few things live in different places:
+
+| | Craft 5 | Craft 6 |
+|---|---|---|
+| Requirements | Craft 5.9.18+, PHP 8.2+ | Craft 6, PHP 8.5+, `craftcms/yii2-adapter` |
+| Config file | `config/llm-ready.php` | `config/craft/llm-ready.php` |
+| Install | `./craft plugin/install llm-ready` | `php artisan craft:plugin:install llm-ready` |
+| CLI commands | `./craft llm-ready/indexes/regenerate` | `php artisan craft:llm-ready:indexes:regenerate` |
+| Clear data caches | `./craft clear-caches/data` | `php artisan craft:clear-caches:data` |
+
+Wherever this guide says `config/llm-ready.php`, use `config/craft/llm-ready.php` on Craft 6. The plugin suggests `craftcms/yii2-adapter` rather than requiring it, so Craft 5 projects are unaffected; the Plugin Store and Craft's upgrade tool add the adapter for you, and with Composer you require it yourself.
+
+On Craft 6, content negotiation and user-agent detection on canonical URLs, and the `Link` header on HTML pages, are handled by Laravel middleware, because Craft 6 serves pages from Laravel routes rather than Yii actions. The responses are the same as on Craft 5.
 
 ## Quick start
 
@@ -81,10 +97,13 @@ When no dedicated LLM template is configured for a section, LLM Ready renders th
 
 1. Extracts the main content area using configurable CSS selectors (defaults to `main, article, [role="main"], .content, #content`).
 2. Removes non-content elements — by default `<script>`, `<style>`, `<nav>`, `<footer>`, `<header>`, `<audio>`, `<video>`, `<iframe>`, `<form>`, `<svg>` — as listed in the **Excluded Elements** setting (see [Choosing which elements are removed](#choosing-which-elements-are-removed)).
-3. Converts the remaining HTML to Markdown using the [league/html-to-markdown](https://github.com/thephpleague/html-to-markdown) library.
-4. Prepends YAML front matter with entry metadata.
+3. Rewrites links that wrap a whole card as one line, unless **Flatten Card Links** is off (see [Links that wrap a whole card](#links-that-wrap-a-whole-card)).
+4. Converts the remaining HTML to Markdown using the [league/html-to-markdown](https://github.com/thephpleague/html-to-markdown) library, and decodes the HTML entities it leaves in text (`&amp;`, `&quot;`). `&lt;` and `&gt;` stay encoded, so literal text such as `&lt;div&gt;` doesn't become a tag, and code is left as written.
+5. Prepends YAML front matter with entry metadata.
 
-If the template fails to render (e.g., a missing template or a Twig error), LLM Ready falls back to extracting content directly from common entry field handles (`body`, `content`, `text`, `description`, `summary`).
+If the template fails to render (e.g., a missing template or a Twig error), LLM Ready falls back to extracting content directly from common entry field handles (`body`, `content`, `text`, `description`, `summary`). That fallback isn't cached, so the template is tried again on the next request.
+
+A template that answers the request itself is not a render failure. If it refuses the visitor or sends them elsewhere (`{% exit 403 %}`, `{% exit 404 %}`, `{% requirePermission %}`, `{% requireLogin %}` or `{% redirect %}`), the `.md` URL and content negotiation give the same response, so the Markdown copy is no more open than the page.
 
 ### Choosing which elements are removed
 
@@ -113,6 +132,33 @@ The conversion itself is done by [league/html-to-markdown](https://github.com/th
     'hard_break' => true,       // <br> becomes "\n" instead of "  \n"
     'use_autolinks' => false,   // always [text](url), never <url>
 ],
+```
+
+### Links that wrap a whole card
+
+Listing pages often wrap each card (an image, a heading, a date) in a single link. Converted as it is, that becomes a multi-line Markdown link with a heading and an image inside it, which many renderers show as broken text:
+
+```markdown
+1. [![Activates 715+ Hours …](data:image/svg+xml,%3Csvg…)#### Activates 715+ Hours of Programming on Pluto TV
+
+    06.22.2026](https://example.com/news/activates-715-hours)
+```
+
+With **Flatten Card Links** on (the default), each such link becomes one line before conversion: the first heading inside it as the link text, and the card's other text, such as a date or a category, as plain text after it.
+
+```markdown
+1. [Activates 715+ Hours of Programming on Pluto TV](https://example.com/news/activates-715-hours) 06.22.2026
+```
+
+- A link counts as a card when it contains a heading, `p`, `div`, `figure`, `picture`, `ul`, `ol`, `section` or `article`.
+- Images, `picture`, `figure`, `svg` and `video` inside the card are dropped, along with any text in them, such as a placeholder label.
+- With no heading, the card's whole text becomes the link text.
+- A link with only inline content, such as a link in a sentence, converts as before. So does a link whose only content is an image, however the image is wrapped: a logo or a poster stays `[![alt](src)](href)`.
+
+Turn it off to keep the converter's own output, or set it in `config/llm-ready.php`:
+
+```php
+'flattenCardLinks' => false,
 ```
 
 Settings saved in the control panel take effect immediately. A change to `config/llm-ready.php` is picked up on the next request, but Markdown already cached is served until it expires or the data cache is cleared (`php craft clear-caches/data`).
@@ -455,7 +501,7 @@ Tools run in the visitor's browser with the visitor's session, but they fetch th
 - its canonical URL stops serving Markdown to AI bots and to `Accept: text/markdown` requests, falling through to the normal HTML response;
 - its HTML page stops advertising a Markdown alternate, in both the `<link rel="alternate">` tag and the `Link` header — there is no point pointing crawlers at a URL that 404s.
 
-This is always on and has no setting. It is useful for redirect stubs, utility pages, and anything else you already keep out of search results.
+This is always on and has no setting. It is useful for redirect stubs, utility pages, and anything else you already keep out of search results. To exclude an entry by a rule of your own, see [Excluding individual entries](#excluding-individual-entries).
 
 Live preview is exempt, so authors can still check the Markdown version of a `noindex` entry from the control panel.
 
@@ -473,6 +519,124 @@ Other SEO plugins have no per-entry robots concept that maps cleanly onto this, 
 ### Performance note
 
 For SEOmatic sites, building `/llms.txt` runs SEOmatic's meta-container resolution once per listed entry (up to **Entries per Section** per section) so that inherited `noindex` is caught; with Description Field set to `seomatic:description`, the description reuses the same resolution. On a large site that build can take longer than a gateway will wait, which is why `/llms.txt` and listing pages are built in a queue job rather than by the request — see [How /llms.txt and listing pages are cached](#how-llmstxt-and-listing-pages-are-cached). Ether SEO is a plain field read and costs effectively nothing.
+
+## Excluding individual entries
+
+To decide per entry whether it gets a Markdown version, listen for `MarkdownService::EVENT_INCLUDE_ENTRY` in a module and set `$event->include` to `false`. An excluded entry is treated exactly like a `noindex` one, as [described above](#respecting-seo-noindex): no `/llms.txt` or listing page line, a 404 at its `.md` URL, HTML at its canonical URL, and no Markdown alternate advertised. Live preview is exempt.
+
+Two common uses are a lightswitch field that lets editors choose, and pages whose `noindex` is set in a template (`seomatic.meta.robots('noindex')`), which the plugin can't see without rendering the page:
+
+```php
+use johnfmorton\llmready\events\IncludeEntryEvent;
+use johnfmorton\llmready\services\MarkdownService;
+use yii\base\Event;
+
+Event::on(
+    MarkdownService::class,
+    MarkdownService::EVENT_INCLUDE_ENTRY,
+    function(IncludeEntryEvent $event) {
+        $entry = $event->entry;
+
+        // A page the templates mark noindex
+        if ($entry->section?->handle === 'login') {
+            $event->include = false;
+            return;
+        }
+
+        // A "Hide from AI" lightswitch field, where the entry type has one
+        if ($entry->getFieldLayout()?->getFieldByHandle('hideFromAi') && $entry->hideFromAi) {
+            $event->include = false;
+        }
+    }
+);
+```
+
+On Craft 5 the handler goes in a module's `init()`; there is a [complete example module](#example-a-module-with-a-hide-from-ai-lightswitch) below. On Craft 6, register the same handler in the `boot()` method of a service provider, such as `app/Providers/AppServiceProvider.php`.
+
+The event carries the entry and the site (`$event->site`), so a rule can differ per site. Things to know:
+
+- **Handlers can only exclude.** The event runs before the `noindex` check, which still applies to every entry a handler leaves included.
+- **Keep handlers cheap.** The event runs once per listed entry while `/llms.txt` and listing pages are built, so read a field on the entry rather than run a query. An entry a handler excludes skips the SEOmatic lookup, so excluding entries makes those builds faster, not slower.
+- **When a change shows up.** A `.md` URL follows the handler on the next request. `/llms.txt` and listing pages follow it when they're next rebuilt: saving the entry queues that rebuild, so a field on the entry takes effect within moments, while a rule that reads something else (a global set, a config value, new handler code) takes effect when **Cache TTL** expires or after `llm-ready/indexes/regenerate`. See [How /llms.txt and listing pages are cached](#how-llmstxt-and-listing-pages-are-cached).
+
+### Example: a module with a "Hide from AI" lightswitch
+
+A complete module for a Craft 5 site with no module of its own yet. It gives editors a lightswitch on the entry; turning it on and saving removes the entry's Markdown version.
+
+**1. Add the field.** Create a Lightswitch field with the handle `hideFromAi`, off by default, and add it to the field layout of each entry type editors should be able to hide. Entry types without the field are left alone.
+
+**2. Create `modules/Module.php`:**
+
+```php
+<?php
+
+namespace modules;
+
+use Craft;
+use johnfmorton\llmready\events\IncludeEntryEvent;
+use johnfmorton\llmready\services\MarkdownService;
+use yii\base\Event;
+use yii\base\Module as BaseModule;
+
+/**
+ * Site module: keeps entries whose "Hide from AI" lightswitch is on out of
+ * LLM Ready's Markdown output.
+ */
+class Module extends BaseModule
+{
+    public function init(): void
+    {
+        Craft::setAlias('@modules', __DIR__);
+
+        parent::init();
+
+        // LLM Ready 1.15.0 added the event; do nothing without it.
+        if (!class_exists(IncludeEntryEvent::class)) {
+            return;
+        }
+
+        Event::on(
+            MarkdownService::class,
+            MarkdownService::EVENT_INCLUDE_ENTRY,
+            function(IncludeEntryEvent $event) {
+                $entry = $event->entry;
+
+                // Only entry types that have the field are affected.
+                $hasField = $entry->getFieldLayout()?->getFieldByHandle('hideFromAi') !== null;
+
+                if ($hasField && $entry->hideFromAi) {
+                    $event->include = false;
+                }
+            }
+        );
+    }
+}
+```
+
+**3. Load it on every request**, in `config/app.php`:
+
+```php
+return [
+    'modules' => [
+        'site-module' => \modules\Module::class,
+    ],
+    'bootstrap' => ['site-module'],
+];
+```
+
+**4. Make the class autoloadable.** Craft's starter project already has this in `composer.json`; add it if yours doesn't, then run `composer dump-autoload`:
+
+```json
+"autoload": {
+    "psr-4": {
+        "modules\\": "modules/"
+    }
+}
+```
+
+**5. Check it.** Turn the lightswitch on for an entry and save. Its `.md` URL now returns a 404 and its HTML page no longer has the `<link rel="alternate" type="text/markdown">` tag. Its line leaves `/llms.txt` and the section's listing page once the queued rebuild has run.
+
+If the site already has a module, add the `Event::on()` call to its `init()` instead. `craft make module` (from [craftcms/generator](https://github.com/craftcms/generator)) scaffolds steps 2 to 4 for you. On Craft 6 there is no module: put the same `Event::on()` call in the `boot()` method of `app/Providers/AppServiceProvider.php`.
 
 ## Response headers
 
@@ -498,6 +662,7 @@ Configure LLM Ready from **Settings > Plugins > LLM Ready** in the Craft control
 | Additional Bot User-Agents | `[]` | Custom user-agent strings to detect as AI bots |
 | Content Selector | `main, article, [role="main"], .content, #content` | CSS selectors for extracting main content from HTML |
 | Exclude Selector | `""` | CSS selectors for elements to remove before Markdown conversion (e.g. `.carousel, [data-nosnippet]`) |
+| Flatten Card Links | `true` | Rewrite links that wrap a whole card (image, heading, date) into one line: the heading as the link, the rest as plain text after it. See [Links that wrap a whole card](#links-that-wrap-a-whole-card) |
 | Excluded Elements | `script, style, nav, footer, header, audio, video, iframe, form, svg` | HTML tag names removed, with their contents, during Markdown conversion (comma-separated; empty removes nothing). `excludeElements` in the config file, where `htmlConverterOptions` also exposes the converter's other options. See [Choosing which elements are removed](#choosing-which-elements-are-removed) |
 | X-Robots-Tag: noindex | `true` | Add `noindex` header to Markdown responses |
 | Auto-inject Discovery Tag | `true` | Inject `<link rel="alternate">` into HTML pages |
@@ -559,6 +724,9 @@ Below the global settings, a per-section configuration table lists all sections 
 |--------|-------------|
 | Enabled | Toggle Markdown output on/off for this section. When disabled, `.md` requests return 404. |
 | LLM Template | Optional path to a Twig template that outputs raw Markdown (e.g., `_llm/blog`). Leave blank to use automatic HTML-to-Markdown conversion. |
+| Label | Optional name for the section in `/llms.txt` (its `##` heading), the section's listing page H1, and each entry's `section:` front matter. Leave blank to use the section's name. Use it when the name is written for content authors ("User Created Pages") and shouldn't be public. The control panel keeps showing the section's own name. |
+
+Section settings live in project config, so they reach other environments with `project-config/apply`. A change that arrives that way, such as a section switched off or a new label, drops the section's cached entry Markdown and queues a rebuild of `/llms.txt` and the listing page, as saving the settings page does.
 
 ## Known AI bot user-agents
 
@@ -628,11 +796,13 @@ Access to the analytics data is gated behind two user permissions under **LLM Re
 - **View the analytics dashboard** — required to open the dashboard, its JSON data endpoint, and the dashboard widget.
 - **Purge analytics data** (nested under the above) — required to manually purge analytics records.
 
+Analytics are per site, so both also follow site permissions: the dashboard, the widget and a manual purge cover only the sites the user can edit. The widget shows the current site if the user can edit it, otherwise their first editable site. The `llm-ready/analytics/purge` console command purges every site.
+
 Admins have both by default. Non-admin users have no access until granted.
 
 ### Dashboard widget
 
-A compact **LLM Ready Analytics** widget is available from the Craft CP dashboard's **+ Add widget** menu. It shows the last 30 days of activity for the current site — total requests, top bot, top page — with a click-through to the full dashboard. The widget only appears in the picker when analytics are enabled and the current user has the **View the analytics dashboard** permission.
+A compact **LLM Ready Analytics** widget is available from the Craft CP dashboard's **+ Add widget** menu. It shows the last 30 days of activity for the current site (or, if the user can't edit it, their first editable site) — total requests, top bot, top page — with a click-through to the full dashboard. The widget only appears in the picker when analytics are enabled and the current user has the **View the analytics dashboard** permission.
 
 ### Filtering by bot or request type
 
@@ -655,6 +825,8 @@ The analytics dashboard groups requests into four types:
 | **listing** | A request for a section's listing page via the `.md` suffix (e.g., `/blog.md`), which returns a Markdown list of all entries in that section. |
 | **llmstxt** | A request for the `/llms.txt` site index file. |
 | **negotiated** | A request for a normal URL where the client sent an `Accept: text/markdown` HTTP header, and the plugin responded with Markdown instead of HTML. Some AI tools use this approach rather than appending `.md` to URLs. |
+
+The path shown for each request is the one that was served, not the URL as the client wrote it: the entry's URI, the section's listing URI, or `llms.txt`. Requests that reach the same content by different URLs (with or without `.md`, through `index.php`, or with a query string) are counted together.
 
 ### What `direct` means
 
@@ -680,13 +852,19 @@ Markdown output is cached using Craft's cache component (Redis, database, or fil
 
 The cache TTL is configurable in the plugin settings. Set to `0` to disable caching entirely.
 
+Only guest renders of live entries are cached. A logged-in visitor's render can include what their template shows only to them (anything inside `{% if currentUser %}`), and a preview shows unpublished content, so those are rendered on every request, never stored, and sent with `Cache-Control: private, no-store`. Logged-in requests for `.md` URLs are usually a small share of traffic, but they do cost a full render each time.
+
+Nothing is cached on a site whose base URL comes from Craft's `@web` alias while Craft sets `@web` from each request's Host header (no `@web` alias in `config/general.php`). There, every absolute URL in the Markdown, `/llms.txt` and listing pages depends on that header, so a copy built for one request with a forged Host would be served to everyone. Instead, each request builds what it serves, and the plugin settings page shows a warning. To turn caching back on, give the site an absolute base URL (or an environment variable holding one, such as `$PRIMARY_SITE_URL`), or set `@web` explicitly. Setting Craft's `trustedHosts` and having your web server reject unknown hosts is good practice either way.
+
 ### How /llms.txt and listing pages are cached
 
 `/llms.txt` and the section listing pages (`/blog.md`) are index files: each lists many entries, and with SEOmatic every listed entry needs its meta resolved. On a large site, building one can take longer than a gateway or load balancer will wait, so requests don't build them when a copy exists:
 
 - The last built copy is served for as long as it exists. Once it is older than **Cache TTL**, or the content it lists has changed since it was built, the request still gets that copy straight away and a **Regenerating llms.txt and listing pages** queue job builds its replacement. A burst of saves queues one job, not one per save.
 - What counts as a change: saving or deleting an entry makes `/llms.txt` and that entry's section listing out of date; saving a global set makes `/llms.txt` out of date, since its Site Title and Site Description can read one. Drafts and revisions don't count.
-- An entry that stops being live — disabled, expired, or deleted — is removed from the stored copies at once, not at the rebuild, so a pulled entry's title and description aren't left listed while the queue catches up.
+- An entry that stops being live — disabled, expired, or deleted — is removed from the stored copies at once, not at the rebuild, so a pulled entry's title and description aren't left listed while the queue catches up. An expiry date passing fires no event, so each stored copy also records when the entries it lists expire. From that moment, requests leave the entry's line out and the copy counts as stale, so the rebuild follows. Deleting a section or an entry type removes its entries without the usual per-entry events, so the stored copies it affects are deleted and rebuilt on the next request: every site's `/llms.txt`, plus that section's listing pages, or every listing page for an entry type. **Delete for site** removes an entry's line from that site's copies straight away, too.
+- These updates happen once the change's database transaction has committed, so a rebuild running at the same moment can't store a copy read from before the change.
+- Disabling or enabling LLM Ready in **Settings > Plugins** (or with `craft plugin/disable` and `plugin/enable`) deletes the stored copies, since nothing tracks content changes while it's disabled. Enabling it through a project config apply doesn't, so a deploy that does that should run `llm-ready/indexes/regenerate`.
 - A copy that has been served stale for ten minutes without being replaced — the queue isn't running, or the job couldn't be pushed — stops being served, and the next request rebuilds it as below.
 - With no copy at all — the first request after installing, deploying, or clearing data caches — one request builds it while any others wait up to five seconds for it, then get a `503` with `Retry-After: 30` rather than piling up behind the build.
 - The job rebuilds only copies that are out of date, and only listing pages that have been requested, so unused sections cost nothing.
@@ -718,10 +896,11 @@ LLM Ready respects Craft's content access rules:
 - **Draft and disabled entries** are never served as Markdown.
 - **Entries without URLs** are not available as Markdown (there's no URL to append `.md` to).
 - Only entries with a `live` status are served.
+- **Entries routed to a controller** are not available as Markdown. If a module's `Element::EVENT_SET_ROUTE` handler sends an entry's URL to a controller action (for example one that calls `requireLogin()`), or on Craft 6 the section's site settings route its entries to a Laravel controller or named route, that controller decides who sees the page, so LLM Ready leaves the entry out: its `.md` URL returns 404, content negotiation leaves the request to the controller, and the entry isn't listed in `/llms.txt`, listing pages or the Markdown alternate. This applies even when the section has an LLM template. Register the handler for console requests too (in `config/app.php`, not only `app.web.php`), because `/llms.txt` and listing pages are rebuilt in the queue.
 
 ## Multi-site support
 
-LLM Ready supports Craft's multi-site feature. Each section can be independently enabled or disabled per site, and each site can have its own dedicated LLM template. The `/llms.txt` file is generated per-site, listing only entries belonging to the current site; a Site Title or Site Description sourced from a Single or global set field is per-site too.
+LLM Ready supports Craft's multi-site feature. Each section can be independently enabled or disabled per site, and each site can have its own dedicated LLM template and label, so a section's public name can be translated. The `/llms.txt` file is generated per-site, listing only entries belonging to the current site; a Site Title or Site Description sourced from a Single or global set field is per-site too.
 
 ## FAQ
 

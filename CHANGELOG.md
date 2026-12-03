@@ -12,6 +12,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **WebMCP tools (opt-in).** With **Enable WebMCP Tools** on, site pages register read-only tools for AI agents running in the visitor's browser via the emerging [WebMCP standard](https://github.com/webmachinelearning/webmcp): `get-page-content` (the current entry's Markdown) and `get-site-overview` (the `/llms.txt` index). Both fetch existing public URLs and enforce the same visibility rules as `.md` serving, declare the WebMCP `readOnlyHint`, and are a silent no-op in browsers without the API. An **Origin Trial Token** setting injects the `<meta http-equiv="origin-trial">` tag real visitors' browsers need while the API is in trial; in `config/llm-ready.php` it accepts an array keyed by site handle for multi-site installs on different domains. Off by default. See the [WebMCP tools](DOCUMENTATION.md#webmcp-tools) documentation.
 - **`{{ craft.llmReady.webMcp() }}`** places the WebMCP bootstrap yourself — for custom routes (pass `{ entry: entry }`), templates rendered outside Craft's page pipeline, or full control over placement — with a matching **Auto-inject WebMCP** setting to turn the automatic injection off. The tag honors **Enable WebMCP Tools**, so one setting still turns the feature off everywhere.
 
+## [1.16.3] - 2026-12-02
+
+### Fixed
+
+- An entry whose expiry date passes is now dropped from the stored `/llms.txt` and listing pages on the next request, as the documentation promises, instead of staying listed until the copy is rebuilt. Copies stored before this version pick it up when they next rebuild.
+- Deleting a section or an entry type now removes its entries from the stored `/llms.txt` and listing pages at once. Craft trashes those entries without per-entry events, so they used to stay listed until the copies were rebuilt.
+- **Delete for site** now removes the entry from that site's stored `/llms.txt` and listing page at once. It used to stay listed there until the copies were rebuilt.
+- Stored `/llms.txt` and listing pages are now updated after an entry's save or delete has committed, not during it. A rebuild running at the same moment could store a copy that still listed the change, and requests that needed a fresh build waited for the save to finish.
+- Disabling or enabling LLM Ready now deletes its stored `/llms.txt` and listing pages, which could otherwise keep listing content changed while it was disabled.
+
+## [1.16.2] - 2026-12-02
+
+### Fixed
+
+- The cache probe now pins each connection to the address it checked before any request is sent, whatever DNS answers by then, and refuses host names that end with a dot.
+- Entry titles in `/llms.txt`, listing pages and the basic Markdown heading are now kept to one line, with `\`, `[` and `]` backslash-escaped (and a `(` that follows a `]`), so a title can no longer break its own line or link. A title containing square brackets now shows them escaped in the raw Markdown. Stored copies pick this up when they next rebuild (within the cache TTL), or at once with `craft llm-ready/indexes/regenerate`.
+
+## [1.16.1] - 2026-12-02
+
+### Fixed
+
+- Entry Markdown is now cached only for guests viewing a live entry. A logged-in visitor's render, which can include what their template shows only to them, and a preview render are no longer stored, and a `.md` response for either is sent with `Cache-Control: private, no-store`.
+- On a site whose base URL comes from a request-derived `@web` alias, entry Markdown, `/llms.txt` and listing pages are no longer cached, since their URLs follow each request's Host header. The plugin settings page warns about this configuration. Set `@web` or an absolute base URL to keep caching.
+- `/.well-known/llms.txt` now redirects with a relative `Location` (`/llms.txt`).
+- Analytics now records the path that was served (the entry's URI, the section's listing URI, or `llms.txt`) rather than the raw request path, and the dashboard builds its links on the site's base URL. A migration removes stored request paths that begin with a URL scheme. Dashboard links open with `rel="noopener"`.
+- The LLM Ready Analytics widget now reports on the same site as the analytics dashboard: the current site if the user can edit it, otherwise their first editable site. Users who can't edit any site no longer see the widget. Before, it always showed the primary site.
+- Purging from the analytics dashboard now removes old data only for the sites the user can edit. The `llm-ready/analytics/purge` console command still purges every site.
+- The cache probe now requests only this install's own site URLs or hosts whose every address is public. It refuses loopback, private, link-local and reserved addresses, checks each redirect the same way (up to three), connects to the address it checked, and discards a response unless the address it actually connected to is public. Behind an outbound proxy (Craft's `httpProxy`), the probe can request only this install's own URLs. Failed requests show a short reason instead of the transport's error text, which goes to the log.
+
+## [1.16.0] - 2026-12-02
+
+### Fixed
+
+- An entry's `.md` URL now treats a request as a control panel preview only when it carries a valid Craft preview token for that entry. Disabled, pending and expired entries are served as Markdown only to genuine previews.
+- Content negotiation (`Accept: text/markdown`) now respects Craft's offline mode. While the system is offline, the request gets Craft's offline response unless the visitor may access the site then: a user with the "Access the site when the system is off" permission, or a request with a valid site token.
+- The Markdown alternate (`<link rel="alternate">` tag and `Link` header) is now advertised only where the `.md` URL is actually served: for a live, included entry, or during a control panel preview. Craft's error and offline pages no longer carry one.
+- An entry whose URL a module's `EVENT_SET_ROUTE` handler (or, on Craft 6, its section's route setting) sends to a controller is no longer served as Markdown, listed in `/llms.txt` or listing pages, or advertised, so the controller decides who sees it.
+- When an entry's template answers the request itself with `{% exit %}`, `{% requirePermission %}`, `{% requireLogin %}` or `{% redirect %}`, its `.md` URL and content negotiation now give that same response instead of falling back to the entry's field content, on Craft 5 and Craft 6. The field fallback is still used for genuine render errors, and is no longer cached.
+- Content negotiation no longer runs while Craft renders its error page, which could turn a template's 403 or 404 into a 500.
+- During a control panel preview, the advertised Markdown alternate now points to `entry.md?token=…` instead of appending `.md` to the end of the preview query string. On Craft 6, where preview URLs don't carry the token, the alternate now includes it.
+
+## [1.15.0] - 2026-11-18
+
+### Added
+
+- **`MarkdownService::EVENT_INCLUDE_ENTRY`**, an event a module can use to exclude individual entries by its own rules, such as a lightswitch field or a page whose `noindex` is set in a template. An excluded entry is treated like a `noindex` one: left out of `/llms.txt` and listing pages, a 404 at its `.md` URL, and no Markdown alternate advertised. See [Excluding individual entries](https://github.com/johnfmorton/craft-llm-ready/blob/main/DOCUMENTATION.md#excluding-individual-entries). ([#51](https://github.com/johnfmorton/craft-llm-ready/issues/51))
+
+## [1.14.1] - 2026-11-12
+
+### Fixed
+
+- Craft 6: the Requests Over Time chart on the analytics dashboard was blank. Craft 6's control panel mounts page content after asset scripts run, so the dashboard script now initializes when the chart's canvas appears (and again if it's replaced).
+
+## [1.14.0] - 2026-11-12
+
+### Added
+
+- **Craft CMS 6 support.** LLM Ready now runs on Craft 6 (beta) as well as Craft 5.9.18+, from the same release, through Craft's Yii2 adapter, which it suggests rather than requires so Craft 5 projects are unaffected. See [Craft CMS 6](https://github.com/johnfmorton/craft-llm-ready/blob/main/DOCUMENTATION.md#craft-cms-6) for where things live on Craft 6 (`config/craft/llm-ready.php`, `php artisan craft:llm-ready:...`).
+- On Craft 6, Markdown on canonical URLs (content negotiation and user-agent detection) and the `Link` header on HTML pages are served by Laravel middleware. Craft 6 serves pages from Laravel routes, which never fire the Yii event these used on Craft 5, so without it they silently stopped working.
+
+### Fixed
+
+- Craft 6: `/llms.txt`, listing pages, `indexes:regenerate` and the queued rebuild crashed, because Craft 6 element queries' `each()` takes a callback. Queries are now iterated through a helper that uses `lazy()` on Craft 6 and `each()` on Craft 5.
+- Craft 6: a missing `.md` URL returned a 500 instead of a 404, because the Yii adapter doesn't convert Yii HTTP exceptions thrown from site URL-rule routes. The plugin throws Symfony HTTP exceptions on Craft 6.
+- Craft 6: the settings page crashed on the section type, which is an enum on Craft 6; its override notices now name `config/craft/llm-ready.php`.
+- Craft 6: the description fallback ignored Plain Text fields, which aren't instances of `craft\fields\PlainText` there. Field type checks now go through a helper that works on both versions.
+
+## [1.13.0] - 2026-11-09
+
+### Added
+
+- **Flatten Card Links** setting (`flattenCardLinks`), on by default. Listing pages often wrap each card (image, heading, date) in one link, which converted to a multi-line Markdown link with a heading and an image inside it, sometimes with a long `data:` placeholder URI. Each such link is now one line: the heading as the link, and the card's other text, such as the date, as plain text after it. This changes the Markdown of existing sites that have such cards. Links with only inline content, and links whose only content is an image (however it's wrapped), convert as before. Turn the setting off to keep the old output. See "Links that wrap a whole card" in DOCUMENTATION.md.
+
+### Fixed
+
+- Markdown converted from HTML kept HTML entities as literal text: `Planes, Trains &amp; Automobiles`, and `&quot;` in image alt text. The converter escapes `&` in text so the output can't be read as HTML. A Markdown renderer decodes it, but an LLM or any tool reading the raw Markdown saw the entity. Entities are now decoded after conversion, except `&lt;` and `&gt;`, which stay encoded so literal text such as `&lt;div&gt;` doesn't become a tag. Code spans and code blocks are left as they are.
+
+## [1.12.0] - 2026-11-09
+
+### Added
+
+- **Label** column in the per-section settings table. It sets the name a section goes by in `/llms.txt` (its `##` heading), on its listing page (`# Label — Site`), and in each entry's `section:` front matter. Section names are written for content authors, so one like "User Created Pages" can now stay in the control panel without being published. Blank uses the section's name, as before. Labels are per site, like the other section settings, so a multi-site install can translate them. They are stored in project config only when set, so upgrading doesn't add a line to every section's config.
+
+### Fixed
+
+- A section setting that arrives by `project-config/apply` on deploy, such as switching a section off, now refreshes the section's cached Markdown, `/llms.txt`, and its listing page. Before, only saving the settings page did, so a deployed change waited out **Cache TTL**.
+- Markdown converted from an entry's HTML could start with `&lt;!\[CDATA\[YII-BLOCK-BODY-BEGIN\]\]&gt;` (and end with `…BODY-END`) when the layout calls `head()`, `beginBody()` or `endBody()`, as standard Craft layouts do. Those are Yii placeholders that only a full page render replaces, and the entry was rendered as a fragment. It is now rendered as a page, so the placeholders are filled in and then removed with the rest of the `<head>` and scripts, and any left over (a `beginBody()` without a page render) are removed before conversion.
+  - JS and CSS a template registers (`{% js %}`, `{% css %}`, asset bundles) are now cleared after each entry, rather than piling up on the shared view when several entries render in one process.
+  - The entry's template is rendered in site mode explicitly. A console command or queue job starts in control-panel mode, where the site template isn't found, so Markdown built there fell back to the basic title-and-body output.
+  - Plugins that hook the end of a page render now run for the `.md` render too. SEOmatic, for example, adds its `Referrer-Policy` and `X-Powered-By` headers to the `.md` response.
+
 ## [1.11.0] - 2026-10-14
 
 ### Added
@@ -340,7 +431,16 @@ _These fixes were surfaced by an independent security review of the plugin. Than
 - Permission checks on all Markdown endpoints — logged-in users without view permission receive a 403
 - Template path traversal protection and XPath injection prevention
 
-[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.3...HEAD
+[1.16.3]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.2...v1.16.3
+[1.16.2]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.1...v1.16.2
+[1.16.1]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.0...v1.16.1
+[1.16.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.15.0...v1.16.0
+[1.15.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.14.1...v1.15.0
+[1.14.1]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.14.0...v1.14.1
+[1.14.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.13.0...v1.14.0
+[1.13.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.12.0...v1.13.0
+[1.12.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.8.0...v1.9.0

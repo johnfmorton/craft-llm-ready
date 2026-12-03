@@ -8,15 +8,23 @@ use Craft;
 use craft\base\ElementInterface;
 use craft\elements\Entry;
 use craft\fields\PlainText;
+use craft\helpers\App;
 use craft\helpers\ElementHelper;
 use craft\models\Section;
 use craft\models\Site;
+use craft\web\View;
 use johnfmorton\llmready\events\DefineFrontMatterEvent;
+use johnfmorton\llmready\events\IncludeEntryEvent;
+use johnfmorton\llmready\helpers\FieldTypes;
+use johnfmorton\llmready\helpers\QueryIterator;
 use johnfmorton\llmready\LlmReady;
 use johnfmorton\llmready\models\Settings;
 use League\HTMLToMarkdown\HtmlConverter;
 use yii\base\Component;
+use yii\base\ExitException;
+use yii\caching\TagDependency;
 use yii\helpers\Html;
+use yii\web\HttpException;
 
 /**
  * Handles Markdown conversion and rendering
@@ -36,7 +44,196 @@ class MarkdownService extends Component
      */
     public const EVENT_DEFINE_FRONT_MATTER = 'defineFrontMatter';
 
+    /**
+     * @event IncludeEntryEvent Raised before an entry is served as Markdown,
+     * listed in `/llms.txt` or on a listing page, or advertised as a Markdown
+     * alternate. Handlers may set `$include` to false to exclude it.
+     */
+    public const EVENT_INCLUDE_ENTRY = 'includeEntry';
+
+    /** Tag on every cached entry's Markdown. */
+    public const CACHE_TAG = 'llmready:markdown';
+
     private ?HtmlConverter $_converter = null;
+
+    /** @var string[] Tags whose text {@see gatherText()} skips. */
+    private array $_hiddenTextTags = [];
+
+    /**
+     * Whether an entry may be surfaced on a site: Craft renders its URL with
+     * a template (not a controller), no {@see EVENT_INCLUDE_ENTRY} handler
+     * excludes it, and no SEO plugin marks it `noindex`. Every place that
+     * serves, lists or advertises an entry's Markdown asks this, so they
+     * can't disagree.
+     *
+     * An entry whose URL an `EVENT_SET_ROUTE` handler sends to a controller
+     * is left out: that controller decides who may see the page, and the
+     * Markdown copy would skip it.
+     *
+     * Handlers run first: an entry they exclude skips the SEO lookup, which
+     * is the expensive part of building `/llms.txt` on a SEOmatic site. Their
+     * answer isn't memoized, so a long-running queue worker never holds a
+     * stale one.
+     */
+    public function isEntryIncluded(Entry $entry, Site $site): bool
+    {
+        if ($this->isControllerRouted($entry)) {
+            return false;
+        }
+
+        if ($this->hasEventHandlers(self::EVENT_INCLUDE_ENTRY)) {
+            $event = new IncludeEntryEvent([
+                'entry' => $entry,
+                'site' => $site,
+            ]);
+            $this->trigger(self::EVENT_INCLUDE_ENTRY, $event);
+
+            if (!$event->include) {
+                return false;
+            }
+        }
+
+        return !LlmReady::getInstance()->seoService->isNoindex($entry);
+    }
+
+    /**
+     * Whether Craft sends the entry's URL to a controller action rather than
+     * rendering a template. A null route (no URL, or a handler that leaves
+     * the entry unrouted) isn't a controller route.
+     */
+    private function isControllerRouted(Entry $entry): bool
+    {
+        $route = $entry->getRoute();
+        if ($route === null) {
+            return false;
+        }
+
+        return !is_array($route) || ($route[0] ?? null) !== 'templates/render';
+    }
+
+    /**
+     * Whether the current request is a control panel preview of this entry:
+     * a preview request that carries a valid preview token (Craft's
+     * `preview/preview` route) for this entry.
+     */
+    public function isPreviewOf(Entry $entry): bool
+    {
+        $request = Craft::$app->getRequest();
+        if (!$request instanceof \craft\web\Request) {
+            return false;
+        }
+
+        if (!$request->getIsPreview() || $request->getToken() === null) {
+            return false;
+        }
+
+        // getTokenRoute() exists from Craft 5.9.12. Without it, a valid token
+        // alongside the signed preview value is the best evidence available.
+        if (!method_exists($request, 'getTokenRoute')) {
+            return true;
+        }
+
+        $route = $request->getTokenRoute();
+        if (!is_array($route) || !is_string($route[0] ?? null)) {
+            return false;
+        }
+
+        // Craft 5 names the preview route `preview/preview`; Craft 6 uses its
+        // action URI, `/actions/preview/preview` (with the action trigger).
+        $name = ltrim($route[0], '/');
+        $actionTrigger = trim((string) Craft::$app->getConfig()->getGeneral()->actionTrigger, '/');
+        if ($actionTrigger !== '' && str_starts_with($name, "{$actionTrigger}/")) {
+            $name = substr($name, strlen($actionTrigger) + 1);
+        }
+        if ($name !== 'preview/preview') {
+            return false;
+        }
+
+        $params = $route[1] ?? [];
+
+        return isset($params['canonicalId'])
+            && (int) $params['canonicalId'] === $entry->getCanonicalId();
+    }
+
+    /**
+     * Whether an entry's Markdown may be served for the current request: its
+     * section is enabled for the site, and, unless the request is a preview,
+     * the entry is live, has a URL and is included
+     * ({@see isEntryIncluded()}). The `.md` route and content negotiation
+     * both ask this, so they apply the same rules.
+     *
+     * A preview skips the live, URL and inclusion checks so authors can check
+     * a draft's Markdown from the control panel.
+     */
+    public function canServeEntry(Entry $entry, Site $site, bool $isPreview = false): bool
+    {
+        if (!$this->isSectionEnabled($entry->sectionId, $site->id)) {
+            return false;
+        }
+
+        if ($isPreview) {
+            return true;
+        }
+
+        if ($entry->status !== Entry::STATUS_LIVE || !$entry->getUrl()) {
+            return false;
+        }
+
+        return $this->isEntryIncluded($entry, $site);
+    }
+
+    /**
+     * Whether this render is the same for every visitor, so it can be cached
+     * and served to anyone: a guest viewing the live entry. A logged-in
+     * user's render can include what their template shows only to them, and
+     * a preview shows unpublished content, so neither is cached or read.
+     */
+    public function isSharedRender(Entry $entry): bool
+    {
+        if ($entry->previewing || $this->isPreviewOf($entry)) {
+            return false;
+        }
+
+        return Craft::$app->getUser()->getIsGuest();
+    }
+
+    /**
+     * Whether a site's base URL is fixed by configuration, rather than built
+     * from an `@web` alias Craft derived from the request's Host header. With
+     * a Host-derived base URL, every absolute URL in a render depends on that
+     * header, so a copy built for one request can't be served to the next.
+     *
+     * A literal URL, or an environment variable holding one, is fixed. While
+     * `@web` is request-derived, anything else (an alias, an alias of an
+     * alias) on the same host as `@web` is treated as derived from it. A host
+     * that can't be read on either side fails closed.
+     */
+    public function hasFixedBaseUrl(Site $site): bool
+    {
+        $request = Craft::$app->getRequest();
+
+        // A console or queue process has no Host header to forge.
+        if (!$request instanceof \craft\web\Request || !$request->isWebAliasSetDynamically) {
+            return true;
+        }
+
+        $raw = trim((string) $site->getBaseUrl(false));
+        if (preg_match('#^\$\{?(\w+)\}?$#', $raw, $m)) {
+            $raw = trim((string) App::env($m[1]));
+        }
+        if (preg_match('#^https?://[^$@]+$#i', $raw)) {
+            return true;
+        }
+
+        $webHost = parse_url((string) Craft::getAlias('@web', false), PHP_URL_HOST);
+        $baseHost = parse_url((string) $site->getBaseUrl(), PHP_URL_HOST);
+
+        if (!is_string($webHost) || $webHost === '' || !is_string($baseHost) || $baseHost === '') {
+            return false;
+        }
+
+        return strcasecmp($webHost, $baseHost) !== 0;
+    }
 
     /**
      * Render Markdown for an entry
@@ -45,9 +242,12 @@ class MarkdownService extends Component
     {
         $settings = LlmReady::getInstance()->getSettings();
         $cacheKey = $this->getCacheKey($entry, $site);
+        $useCache = $settings->cacheTtl > 0
+            && $this->isSharedRender($entry)
+            && $this->hasFixedBaseUrl($site);
 
         // Check cache
-        if ($settings->cacheTtl > 0) {
+        if ($useCache) {
             $cached = Craft::$app->getCache()->get($cacheKey);
             if ($cached !== false) {
                 return $cached;
@@ -55,22 +255,29 @@ class MarkdownService extends Component
         }
 
         // Check for dedicated LLM template
+        $fellBack = false;
         $sectionConfig = $this->getSectionConfig($entry->sectionId, $site->id);
         $llmTemplate = $sectionConfig['llmTemplate'] ?? null;
 
         if ($llmTemplate) {
             $markdown = $this->renderLlmTemplate($entry, $llmTemplate);
         } else {
-            $markdown = $this->convertEntryHtmlToMarkdown($entry, $site);
+            $markdown = $this->convertEntryHtmlToMarkdown($entry, $site, $fellBack);
         }
 
         // Prepend front matter
         $frontMatter = $this->buildFrontMatter($entry, $site);
         $result = $frontMatter . $markdown;
 
-        // Cache the result
-        if ($settings->cacheTtl > 0) {
-            Craft::$app->getCache()->set($cacheKey, $result, $settings->cacheTtl);
+        // Cache the result. Tagged by section, so a section setting that
+        // changes how its entries render (its label, its template) can drop
+        // them without waiting for each entry to be saved.
+        // A fallback isn't cached: it stands in for a template that failed
+        // this once, and the next request should try the template again.
+        if ($useCache && !$fellBack) {
+            Craft::$app->getCache()->set($cacheKey, $result, $settings->cacheTtl, new TagDependency([
+                'tags' => [self::CACHE_TAG, $this->getSectionCacheTag($entry->sectionId)],
+            ]));
         }
 
         return $result;
@@ -84,21 +291,18 @@ class MarkdownService extends Component
     {
         // Hydrated in batches, since a limit of 0 lists every entry and a
         // section can hold thousands.
-        $entries = Entry::find()
+        $entries = QueryIterator::each(Entry::find()
             ->section($section->handle)
             ->site($site)
             ->status('live')
             ->orderBy('postDate desc')
-            ->limit(LlmReady::getInstance()->getSettings()->listingPageEntryLimit ?: null)
-            ->each();
+            ->limit(LlmReady::getInstance()->getSettings()->listingPageEntryLimit ?: null));
 
         $siteName = $site->getName();
-        $lines = ["# {$section->name} — {$siteName}", ''];
-
-        $seoService = LlmReady::getInstance()->seoService;
+        $lines = ["# {$this->getSectionLabel($section, $site)} — {$siteName}", ''];
 
         foreach ($entries as $entry) {
-            if ($seoService->isNoindex($entry)) {
+            if (!$this->isEntryIncluded($entry, $site)) {
                 continue;
             }
 
@@ -163,9 +367,10 @@ class MarkdownService extends Component
     }
 
     /**
-     * Convert an entry's rendered HTML to Markdown
+     * Convert an entry's rendered HTML to Markdown. `$fellBack` is set when
+     * the template failed and the basic field fallback was used instead.
      */
-    private function convertEntryHtmlToMarkdown(Entry $entry, Site $site): string
+    private function convertEntryHtmlToMarkdown(Entry $entry, Site $site, bool &$fellBack = false): string
     {
         // Render the entry's normal template
         $route = $entry->getRoute();
@@ -173,20 +378,40 @@ class MarkdownService extends Component
             return $this->buildBasicMarkdown($entry);
         }
 
-        // Get the template path from the route
-        $template = is_array($route) ? $route[0] : $route;
-        if (is_array($route) && str_starts_with($template, 'templates/render')) {
-            $template = $route[1]['template'] ?? $template;
+        // Only a template route has a template to render. A controller route
+        // never gets here outside a preview (isEntryIncluded() refuses it),
+        // and its action name isn't a template.
+        if (!is_array($route) || ($route[0] ?? null) !== 'templates/render') {
+            return $this->buildBasicMarkdown($entry);
         }
+        $template = (string) ($route[1]['template'] ?? '');
 
         $view = Craft::$app->getView();
 
+        // Rendered as a page, not a fragment: a layout that calls head(),
+        // beginBody() or endBody() leaves Yii placeholders such as
+        // `<![CDATA[YII-BLOCK-BODY-BEGIN]]>` that only endPage() replaces, and
+        // endPage() also clears the JS and CSS the template registered, so it
+        // can't pile up across entries rendered in one process (a queue job,
+        // a console command). Site mode is explicit because a console or
+        // queue process starts in CP mode, where the site template isn't found.
         try {
-            $html = $view->renderTemplate($template, [
+            $html = $view->renderPageTemplate($template, [
                 'entry' => $entry,
-            ]);
+            ], View::TEMPLATE_MODE_SITE);
         } catch (\Throwable $e) {
+            // The template answered the request itself: a 403 or 404 from
+            // `{% exit %}`, `{% requirePermission %}` or `{% requireLogin %}`,
+            // or a redirect. Give the visitor that answer, as the HTML page
+            // does. Twig wraps it in a RuntimeError, so look down the chain.
+            for ($previous = $e; $previous !== null; $previous = $previous->getPrevious()) {
+                if (self::isTemplateResponse($previous)) {
+                    throw $previous;
+                }
+            }
+
             Craft::warning("LLM Ready: Failed to render template '{$template}' for entry {$entry->id}: {$e->getMessage()}", __METHOD__);
+            $fellBack = true;
 
             return $this->buildBasicMarkdown($entry);
         }
@@ -199,11 +424,38 @@ class MarkdownService extends Component
     }
 
     /**
+     * Exceptions a template throws to answer the request itself, rather than
+     * because it failed. Craft 5 uses Yii's; Craft 6 uses Laravel's (`abort()`,
+     * `Gate::authorize()`, `throwResponse()`) and its own bare `{% exit %}`.
+     * Craft 5 doesn't have the Laravel classes, so they're named as strings.
+     */
+    private const TEMPLATE_RESPONSE_EXCEPTIONS = [
+        HttpException::class,
+        ExitException::class,
+        'Symfony\\Component\\HttpKernel\\Exception\\HttpExceptionInterface',
+        'Illuminate\\Auth\\AuthenticationException',
+        'Illuminate\\Auth\\Access\\AuthorizationException',
+        'Illuminate\\Http\\Exceptions\\HttpResponseException',
+        'CraftCms\\Cms\\Twig\\Exceptions\\TemplateExitException',
+    ];
+
+    private static function isTemplateResponse(\Throwable $e): bool
+    {
+        foreach (self::TEMPLATE_RESPONSE_EXCEPTIONS as $class) {
+            if (is_a($e, $class)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Build basic Markdown from entry fields when template rendering fails or is unavailable
      */
     private function buildBasicMarkdown(Entry $entry): string
     {
-        $lines = ["# {$entry->title}", ''];
+        $lines = ['# ' . $this->escapeMarkdownLine((string) $entry->title), ''];
 
         // Try to get content from common field handles
         foreach (['body', 'content', 'text', 'description', 'summary'] as $handle) {
@@ -229,6 +481,11 @@ class MarkdownService extends Component
         $settings = LlmReady::getInstance()->getSettings();
         $selectors = array_map('trim', explode(',', $settings->contentSelector));
 
+        // A guard for placeholders the page render didn't replace, such as a
+        // beginBody() with no matching endBody(): DOMDocument reads them as
+        // text, and they would reach the Markdown escaped.
+        $html = (string) preg_replace('/<!\[CDATA\[YII-BLOCK-[A-Z-]+\]\]>/', '', $html);
+
         $dom = new \DOMDocument();
 
         // Suppress warnings from malformed HTML
@@ -239,6 +496,10 @@ class MarkdownService extends Component
         $xpath = new \DOMXPath($dom);
 
         $this->stripExcludedNodes($xpath, $settings->excludeSelector);
+
+        if ($settings->flattenCardLinks) {
+            $this->flattenCardLinks($dom, $xpath);
+        }
 
         foreach ($selectors as $selector) {
             $xpathQuery = $this->cssSelectorToXPath($selector);
@@ -295,6 +556,150 @@ class MarkdownService extends Component
                 }
             }
         }
+    }
+
+    /** Elements whose presence inside a link makes it a card. */
+    private const CARD_BLOCK_TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'div', 'figure', 'picture', 'ul', 'ol', 'section', 'article'];
+
+    /** Media dropped from a card link, with any text inside them. */
+    private const CARD_MEDIA_TAGS = ['img', 'picture', 'figure', 'svg', 'video'];
+
+    /** Elements that don't break a line, so their text joins without a space. */
+    private const INLINE_TAGS = ['a', 'abbr', 'b', 'bdi', 'bdo', 'cite', 'code', 'data', 'del', 'dfn', 'em', 'i', 'ins', 'kbd', 'label', 'mark', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var'];
+
+    /**
+     * Rewrite every link that wraps a whole card — typically an image, a
+     * heading and a date on a listing page — as one line: the first heading
+     * as the link text, and the card's other text, such as the date, as plain
+     * text after the link. Converted as-is, such a link becomes a multi-line
+     * Markdown link with a heading and an image inside it, which most
+     * renderers show as broken text.
+     *
+     * Without a heading, the link's whole text becomes its text, and with an
+     * empty heading and no other text, its first image's alt. A link with no
+     * text outside its media is left alone, however the image is wrapped, as
+     * is any link holding only inline content, so an inline link or an
+     * image-only logo link converts as before. The replacement stays
+     * in the original's parent, so a card in a list item stays a list item.
+     */
+    private function flattenCardLinks(\DOMDocument $dom, \DOMXPath $xpath): void
+    {
+        $blockTest = implode(' or ', array_map(fn(string $tag) => "self::{$tag}", self::CARD_BLOCK_TAGS));
+        $links = $xpath->query("//a[@href][.//*[{$blockTest}]]");
+        if ($links === false || $links->length === 0) {
+            return;
+        }
+
+        // Collect first: replacing nodes mutates the live NodeList.
+        $cards = [];
+        foreach ($links as $link) {
+            $cards[] = $link;
+        }
+
+        $mediaTest = implode(' or ', array_map(fn(string $tag) => "self::{$tag}", self::CARD_MEDIA_TAGS));
+
+        // Text the converter would drop mustn't reach the link either.
+        $this->_hiddenTextTags = array_merge(
+            ['script', 'style', 'template', 'noscript'],
+            Settings::parseTagList((string) ($this->getConverterOptions()['remove_nodes'] ?? '')),
+        );
+
+        foreach ($cards as $link) {
+            /** @var \DOMElement $link */
+            if ($link->parentNode === null) {
+                continue;
+            }
+
+            // Worked out on a copy, so a card with nothing to use as link
+            // text can be left exactly as it was.
+            /** @var \DOMElement $card */
+            $card = $link->cloneNode(true);
+
+            $alt = '';
+            $images = $xpath->query('.//img[@alt]', $card);
+            if ($images !== false && $images->length > 0) {
+                /** @var \DOMElement $image */
+                $image = $images->item(0);
+                $alt = $this->collapseWhitespace($image->getAttribute('alt'));
+            }
+
+            $media = $xpath->query(".//*[{$mediaTest}]", $card);
+            foreach ($media !== false ? iterator_to_array($media) : [] as $node) {
+                $node->parentNode?->removeChild($node);
+            }
+
+            // Nothing but media — an image link, however the image is
+            // wrapped (`<picture>`, `<figure>`) — converts as an image link.
+            if ($this->nodeText($card) === '') {
+                continue;
+            }
+
+            $headings = $xpath->query('.//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]', $card);
+            $heading = $headings !== false ? $headings->item(0) : null;
+
+            if ($heading !== null) {
+                $text = $this->nodeText($heading);
+                $heading->parentNode?->removeChild($heading);
+                $rest = $this->nodeText($card);
+            } else {
+                $text = $this->nodeText($card);
+                $rest = '';
+            }
+
+            if ($text === '') {
+                $text = $alt;
+            }
+            if ($text === '') {
+                continue;
+            }
+
+            $flat = $dom->createElement('a');
+            $flat->setAttribute('href', $link->getAttribute('href'));
+            $flat->appendChild($dom->createTextNode($text));
+
+            $parent = $link->parentNode;
+            $parent->insertBefore($flat, $link);
+            if ($rest !== '') {
+                $parent->insertBefore($dom->createTextNode(' ' . $rest), $link);
+            }
+            $parent->removeChild($link);
+        }
+    }
+
+    /**
+     * A node's text on one line, with a space wherever a block element or a
+     * `<br>` would have broken it, so a heading and a date don't run together.
+     */
+    private function nodeText(\DOMNode $node): string
+    {
+        return $this->collapseWhitespace($this->gatherText($node));
+    }
+
+    private function gatherText(\DOMNode $node): string
+    {
+        if ($node instanceof \DOMText) {
+            return $node->data;
+        }
+
+        if ($node instanceof \DOMElement && in_array(strtolower($node->tagName), $this->_hiddenTextTags, true)) {
+            return ' ';
+        }
+
+        $text = '';
+        foreach ($node->childNodes as $child) {
+            $text .= $this->gatherText($child);
+        }
+
+        if ($node instanceof \DOMElement && !in_array(strtolower($node->tagName), self::INLINE_TAGS, true)) {
+            return " {$text} ";
+        }
+
+        return $text;
+    }
+
+    private function collapseWhitespace(string $text): string
+    {
+        return trim((string) preg_replace('/[\s\x{00A0}]+/u', ' ', $text));
     }
 
     /**
@@ -378,12 +783,55 @@ class MarkdownService extends Component
             $this->_converter = new HtmlConverter($this->getConverterOptions());
         }
 
-        $markdown = $this->_converter->convert($html);
+        $markdown = $this->decodeEntities($this->_converter->convert($html));
 
         // Clean up excessive whitespace
         $markdown = preg_replace("/\n{3,}/", "\n\n", $markdown);
 
         return trim($markdown) . "\n";
+    }
+
+    /**
+     * Decode the HTML entities league/html-to-markdown leaves in its output.
+     *
+     * The converter escapes `&` and `<` in text so the Markdown can't be read
+     * as HTML, and how many times depends on how deeply the text is nested,
+     * so `Trains & Automobiles` came out as `Trains &amp; Automobiles` and an
+     * image's alt text inside a `<picture>` kept `&quot;`. A Markdown renderer
+     * decodes those, but an LLM reads the raw text.
+     *
+     * Only what can't create markup is decoded: `&amp;`, quotes, `&nbsp;` (as
+     * a space) and any other entity for a printable character. `&lt;` and
+     * `&gt;` stay encoded, so literal text such as `&lt;div&gt;` doesn't turn
+     * into a tag. It's one left-to-right pass, so `&amp;lt;` (the text `&lt;`)
+     * becomes `&lt;`, never `<`. Code spans and fenced code blocks are left
+     * alone: the converter has already decoded them, and an entity written
+     * there is meant literally.
+     */
+    private function decodeEntities(string $markdown): string
+    {
+        if (!str_contains($markdown, '&')) {
+            return $markdown;
+        }
+
+        $pattern = '/(?<code>^(?<fence>`{3,}|~{3,})[^\n]*\n.*?^\k<fence>[ \t]*$|(?<tick>`+)(?:(?!\n\n).)+?(?<!`)\k<tick>(?!`))'
+            . '|(?<entity>&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);)/msu';
+
+        return (string) preg_replace_callback($pattern, function(array $match): string {
+            $entity = $match['entity'] ?? '';
+            if ($entity === '') {
+                return $match[0];
+            }
+
+            $decoded = html_entity_decode($entity, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+            return match (true) {
+                $decoded === $entity, $decoded === '<', $decoded === '>' => $entity,
+                $decoded === "\u{00A0}" => ' ',
+                (bool) preg_match('/^\p{Cc}$/u', $decoded) => $entity,
+                default => $decoded,
+            };
+        }, $markdown);
     }
 
     /**
@@ -422,13 +870,14 @@ class MarkdownService extends Component
     public function buildFrontMatter(Entry $entry, Site $site): string
     {
         $settings = LlmReady::getInstance()->getSettings();
+        $section = $entry->getSection();
 
         $frontMatter = [
             'title' => $this->resolveTitle($entry, $settings->titleField),
             'date' => $entry->postDate?->format('c'),
             'author' => $this->resolveAuthor($entry, $settings->authorOverride),
             'canonical_url' => $entry->getUrl(),
-            'section' => $entry->getSection()?->name,
+            'section' => $section !== null ? $this->getSectionLabel($section, $site) : null,
         ];
 
         if ($this->hasEventHandlers(self::EVENT_DEFINE_FRONT_MATTER)) {
@@ -626,7 +1075,9 @@ class MarkdownService extends Component
     /**
      * Get section setting from project config for a section/site combination
      *
-     * @return array{enabled: bool, llmTemplate: string|null}|null
+     * The `label` key is missing from settings saved before 1.12.0.
+     *
+     * @return array{enabled: bool, llmTemplate: string|null, label?: string|null}|null
      */
     public function getSectionConfig(?int $sectionId, int $siteId): ?array
     {
@@ -650,6 +1101,36 @@ class MarkdownService extends Component
         $configPath = LlmReady::PROJECT_CONFIG_PATH . ".{$section->uid}.{$site->uid}";
 
         return Craft::$app->getProjectConfig()->get($configPath);
+    }
+
+    /**
+     * The name a section goes by in `/llms.txt` and Markdown output: its
+     * Label setting for the site, or the section's own name when that is
+     * blank. Collapsed to one line, since it is used as a heading.
+     */
+    public function getSectionLabel(Section $section, Site $site): string
+    {
+        $label = $this->getSectionConfig($section->id, $site->id)['label'] ?? null;
+        $label = is_string($label) ? trim((string) preg_replace('/\s+/u', ' ', $label)) : '';
+
+        return $label !== '' ? $label : (string) $section->name;
+    }
+
+    /**
+     * Drop the cached Markdown of every entry in a section, or of every entry
+     * when given no section.
+     */
+    public function invalidateSectionCache(?int $sectionId = null): void
+    {
+        TagDependency::invalidate(
+            Craft::$app->getCache(),
+            $sectionId !== null ? $this->getSectionCacheTag($sectionId) : self::CACHE_TAG,
+        );
+    }
+
+    private function getSectionCacheTag(?int $sectionId): string
+    {
+        return self::CACHE_TAG . ':section:' . ($sectionId ?? 'none');
     }
 
     /**
@@ -710,12 +1191,31 @@ class MarkdownService extends Component
             return null;
         }
 
+        $title = $this->escapeMarkdownLine((string) $entry->title);
+
         $description = $this->getEntryDescription($entry);
         if ($description) {
-            return "- [{$entry->title}]({$url}.md): {$description}";
+            return "- [{$title}]({$url}.md): {$description}";
         }
 
-        return "- [{$entry->title}]({$url}.md)";
+        return "- [{$title}]({$url}.md)";
+    }
+
+    /**
+     * Make an entry title safe to place in a Markdown link or heading: one
+     * line, with backslash, `[` and `]` escaped, so a title can't end its own line
+     * or link and start another.
+     *
+     * A `(` is escaped only after a `]` (spaces allowed between), where it
+     * could start a link's URL in a parser that ignores the escaped bracket,
+     * such as the one Craft ships. An ordinary "Title (2024)" stays as it is.
+     */
+    private function escapeMarkdownLine(string $text): string
+    {
+        $text = trim((string) preg_replace('/\s+/u', ' ', $text));
+        $text = addcslashes($text, '\\[]');
+
+        return (string) preg_replace('/(\\\\\]\s*)\(/', '$1\\\\(', $text);
     }
 
     /**
@@ -745,7 +1245,7 @@ class MarkdownService extends Component
         if ($fieldLayout !== null) {
             foreach ($fieldLayout->getCustomFields() as $field) {
                 $fieldClass = get_class($field);
-                if ($field instanceof PlainText
+                if (FieldTypes::is($field, PlainText::class)
                     || $fieldClass === 'craft\\ckeditor\\Field'
                     || $fieldClass === 'craft\\redactor\\Field'
                 ) {

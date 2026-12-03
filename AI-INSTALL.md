@@ -29,7 +29,9 @@ Run these checks and stop if any fail. Report the failure to the developer.
 {cmd} craft version
 ```
 
-**Required:** Craft CMS 5.9.18 or later. If the version is below 5.9.18, inform the developer that LLM Ready requires Craft CMS 5.9.18+ (the minimum was raised to pull in Craft's security fixes) — a lower version will make `composer require` fail.
+**Required:** Craft CMS 5.9.18 or later, or Craft CMS 6. If the version is below 5.9.18, inform the developer that LLM Ready requires Craft CMS 5.9.18+ (the minimum was raised to pull in Craft's security fixes) — a lower version will make `composer require` fail.
+
+**Craft CMS 6:** if the project has an `artisan` file in its root, it's Craft 6. Use `php artisan craft:...` wherever this guide says `craft ...` (for example `{cmd} php artisan craft:plugin:install llm-ready`), require `craftcms/yii2-adapter` alongside the plugin unless the project already has it, and put the plugin's config file at `config/craft/llm-ready.php` instead of `config/llm-ready.php`. Craft 6 requires PHP 8.5.
 
 ### 2b. Verify PHP version
 
@@ -394,6 +396,7 @@ If the developer wants to customize the plugin beyond defaults, here are the ava
 | Additional Bot User-Agents | (empty) | Custom user-agent strings to detect, appended to the built-in list |
 | Content Selector | `main, article, [role="main"], .content, #content` | CSS selectors for extracting main content during HTML conversion |
 | Exclude Selector | (empty) | CSS selectors for elements to remove before conversion (e.g. `.carousel, [data-nosnippet]`). Plain and custom tag names work too |
+| Flatten Card Links | On | Rewrites a link that wraps a whole card (image, heading, date) as one line: the heading as the link, the rest as plain text after it. Image-only links are left as they are |
 | Excluded Elements | `script, style, nav, footer, header, audio, video, iframe, form, svg` | HTML tag names removed, with their contents, during conversion. Remove `header` and `footer` from the list when an article template uses them for the title block or byline; add `aside`, `dialog` or a custom element as needed. Empty removes nothing |
 | X-Robots-Tag: noindex | On | Prevent search engines from indexing Markdown pages |
 | Auto-inject Discovery Tag | On | Add a `<link rel="alternate">` tag to HTML pages |
@@ -405,7 +408,7 @@ If the developer wants to customize the plugin beyond defaults, here are the ava
 | Title Field | (empty) | Field/path overriding the front-matter `title:` (same syntax as Description Field). Falls back to the entry title if blank |
 | Author Override | (empty) | Fixed author name written to every entry's front matter, instead of the individual editor's name |
 
-Per-section settings (enable/disable and LLM template) are configured in the table at the bottom of the settings page.
+Per-section settings (enable/disable, LLM template, and a Label that replaces the section's name in `/llms.txt` and Markdown output) are configured in the table at the bottom of the settings page.
 
 `config/llm-ready.php` accepts every setting above (as `contentSelector`, `excludeSelector`, `excludeElements`, and so on) plus one config-only option: `htmlConverterOptions`, an array of [league/html-to-markdown options](https://github.com/thephpleague/html-to-markdown#configuration-options) merged over the plugin's own, for bullet style, hard breaks, autolinks and the rest. A value in the config file overrides the control panel and disables that field there.
 

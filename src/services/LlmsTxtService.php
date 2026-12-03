@@ -9,6 +9,7 @@ use craft\elements\Entry;
 use craft\elements\GlobalSet;
 use craft\helpers\Html;
 use craft\models\Site;
+use johnfmorton\llmready\helpers\QueryIterator;
 use johnfmorton\llmready\LlmReady;
 use yii\base\Component;
 
@@ -26,7 +27,6 @@ class LlmsTxtService extends Component
     {
         $settings = LlmReady::getInstance()->getSettings();
         $markdownService = LlmReady::getInstance()->markdownService;
-        $seoService = LlmReady::getInstance()->seoService;
         $lines = [];
 
         // H1: Site Title setting, or the site's name
@@ -67,9 +67,9 @@ class LlmsTxtService extends Component
                 ->limit($settings->llmsTxtEntryLimit ?: null);
 
             $entryLines = [];
-            foreach ($query->each() as $entry) {
+            foreach (QueryIterator::each($query) as $entry) {
                 /** @var Entry $entry */
-                if ($seoService->isNoindex($entry)) {
+                if (!$markdownService->isEntryIncluded($entry, $site)) {
                     continue;
                 }
 
@@ -81,7 +81,7 @@ class LlmsTxtService extends Component
 
             // Only add section heading if there are entries to list
             if (!empty($entryLines)) {
-                $lines[] = "## {$section->name}";
+                $lines[] = "## {$markdownService->getSectionLabel($section, $site)}";
                 $lines[] = '';
                 array_push($lines, ...$entryLines);
                 $lines[] = '';

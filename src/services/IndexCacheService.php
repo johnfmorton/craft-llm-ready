@@ -10,6 +10,7 @@ use craft\db\Table;
 use craft\elements\Entry;
 use craft\helpers\App;
 use craft\helpers\ArrayHelper;
+use craft\helpers\ElementHelper;
 use craft\helpers\Json;
 use craft\helpers\ProjectConfig as ProjectConfigHelper;
 use craft\helpers\Queue;
@@ -38,7 +39,10 @@ use yii\base\Component;
  *   and is rebuilt as if missing.
  * - An entry that stops being live (disabled, expired, deleted) has its
  *   line removed from the stored copies at once, rather than staying
- *   listed until the rebuild ({@see removeEntry()}).
+ *   listed until the rebuild ({@see removeEntry()}). An expiry date fires
+ *   no event, so each copy also records when its entries expire; from that
+ *   moment requests leave those lines out of what they serve and the copy
+ *   counts as stale, so the rebuild follows ({@see applyDueExpiries()}).
  * - With no copy at all (first request, or after clearing caches), one
  *   request builds it under a lock. Requests that arrive meanwhile wait a
  *   few seconds for that copy and otherwise get null, which the controller
@@ -50,6 +54,20 @@ use yii\base\Component;
  */
 class IndexCacheService extends Component
 {
+    /**
+     * Entries captured before "Delete for site", keyed `{entryId}:{siteId}`.
+     *
+     * @var array<string, array{0: Site, 1: Section|null, 2: string|null}>
+     */
+    private array $capturedForSite = [];
+
+    /**
+     * Most upcoming expiries a stored copy records. Past that, the copy goes
+     * stale when the last recorded one passes, and the rebuild records the
+     * next batch.
+     */
+    private const MAX_EXPIRIES = 500;
+
     /** Seconds a request waits for another request's cold build. */
     private const COLD_WAIT = 5;
 
@@ -70,7 +88,11 @@ class IndexCacheService extends Component
      */
     public function get(Site $site, ?Section $section = null): ?string
     {
-        if (LlmReady::getInstance()->getSettings()->cacheTtl <= 0) {
+        // With a Host-derived base URL, a stored copy would carry whatever
+        // host the request that built it sent; build each one instead.
+        if (LlmReady::getInstance()->getSettings()->cacheTtl <= 0
+            || !LlmReady::getInstance()->markdownService->hasFixedBaseUrl($site)
+        ) {
             return $this->build($site, $section);
         }
 
@@ -81,21 +103,23 @@ class IndexCacheService extends Component
                 $this->queueRegeneration();
             }
 
-            return $cached['content'];
+            return $this->applyDueExpiries($cached)['content'];
         }
 
         $mutex = Craft::$app->getMutex();
         $lock = $this->getLockName($site, $section);
 
         if (!$mutex->acquire($lock, self::COLD_WAIT)) {
-            return $this->readServable($site, $section)['content'] ?? null;
+            $cached = $this->readServable($site, $section);
+
+            return $cached !== null ? $this->applyDueExpiries($cached)['content'] : null;
         }
 
         try {
             // Whoever held the lock may have just stored a copy.
             $cached = $this->readServable($site, $section);
             if ($cached !== null) {
-                return $cached['content'];
+                return $this->applyDueExpiries($cached)['content'];
             }
 
             // A gateway timeout doesn't stop PHP, so the build still
@@ -210,16 +234,108 @@ class IndexCacheService extends Component
                 continue;
             }
 
-            $url = rtrim($siteEntry->getUrl() ?? '', '/');
-            if ($url === '') {
-                continue;
-            }
+            $this->removeLine($site, $siteEntry->getSection(), $siteEntry->getUrl());
+        }
+    }
 
-            // Every listed line links the entry as `](<url>.md)`.
-            $needle = "]({$url}.md)";
-            $this->stripLines($site, null, $needle);
-            if ($siteEntry->getSection() !== null) {
-                $this->stripLines($site, $siteEntry->getSection(), $needle);
+    /**
+     * An entry being deleted from one site, captured while it still exists
+     * there: after "Delete for site", Craft resaves the entry on its other
+     * sites, and {@see removeEntry()} can no longer look it up on the site
+     * it left. Pair with {@see removeCapturedEntry()} once the delete is
+     * done.
+     */
+    public function captureEntryForSite(Entry $entry): void
+    {
+        if ($entry->id === null || ElementHelper::isDraftOrRevision($entry)) {
+            return;
+        }
+
+        $site = $entry->getSite();
+        $this->capturedForSite["{$entry->id}:{$site->id}"] = [$site, $entry->getSection(), $entry->getUrl()];
+    }
+
+    /**
+     * Take the entry captured by {@see captureEntryForSite()} out of the
+     * stored copies of the site it was deleted from, and queue a rebuild.
+     */
+    public function removeCapturedEntry(Entry $entry): void
+    {
+        $key = "{$entry->id}:{$entry->siteId}";
+        if (!isset($this->capturedForSite[$key])) {
+            return;
+        }
+
+        [$site, $section, $url] = $this->capturedForSite[$key];
+        unset($this->capturedForSite[$key]);
+
+        $this->removeLine($site, $section, $url);
+        $this->markStale($section?->id);
+    }
+
+    /**
+     * Strip an entry's line from a site's `/llms.txt` and, given its
+     * section, that section's listing page.
+     */
+    private function removeLine(Site $site, ?Section $section, ?string $url): void
+    {
+        $url = rtrim($url ?? '', '/');
+        if ($url === '') {
+            return;
+        }
+
+        // Every listed line links the entry as `](<url>.md)`.
+        $needle = "]({$url}.md)";
+        $this->stripLines($site, null, $needle);
+        if ($section !== null) {
+            $this->stripLines($site, $section, $needle);
+        }
+    }
+
+    /**
+     * Delete stored copies outright, for changes that remove many entries at
+     * once without per-entry events: every site's `/llms.txt`, plus the
+     * listing pages of `$section` (which may no longer exist), or of every
+     * section when `$allListings` is set. The next request builds a fresh
+     * copy, and a rebuild is queued so it is usually ready first.
+     *
+     * Each copy is deleted under its build lock, so a build that began
+     * before the change can't store its copy afterwards. A build longer than
+     * the wait stores it anyway; the markStale() that follows makes it stale,
+     * so the queued rebuild replaces it.
+     */
+    public function dropCopies(?Section $section = null, bool $allListings = false): void
+    {
+        $sections = $allListings ? Craft::$app->getEntries()->getAllSections() : [];
+        if ($section !== null) {
+            $sections[] = $section;
+        }
+
+        foreach (Craft::$app->getSites()->getAllSites() as $site) {
+            $this->dropCopy($site, null);
+            foreach ($sections as $listingSection) {
+                $this->dropCopy($site, $listingSection);
+            }
+        }
+
+        // After the drop, so the queued rebuild can't run first and have its
+        // fresh copy deleted.
+        $this->markStale();
+    }
+
+    private function dropCopy(Site $site, ?Section $section): void
+    {
+        $mutex = Craft::$app->getMutex();
+        $lock = $this->getLockName($site, $section);
+        $locked = $mutex->acquire($lock, self::COLD_WAIT);
+
+        try {
+            $key = $this->getCacheKey($site, $section);
+            Craft::$app->getCache()->delete($key);
+            Craft::$app->getCache()->delete($key . ':staleSince');
+        } finally {
+            if ($locked) {
+                $mutex->release($lock);
             }
         }
     }
@@ -338,19 +454,131 @@ class IndexCacheService extends Component
         // leaves this copy stale.
         $generatedAt = microtime(true);
         $content = $this->build($site, $section);
+        [$expiries, $recheckAt] = $this->findUpcomingExpiries($site, $section, $generatedAt);
 
-        // No expiry: the TTL decides when the copy is stale, not when it
-        // disappears, so there is always something to serve.
-        Craft::$app->getCache()->set($this->getCacheKey($site, $section), [
+        // An entry that expired while the build ran is already due.
+        $cached = $this->applyDueExpiries([
             'content' => $content,
             'generatedAt' => $generatedAt,
-        ], 0);
+            'expiries' => $expiries,
+            'recheckAt' => $recheckAt,
+        ]);
 
-        return $content;
+        $this->writeCache($site, $section, $cached);
+
+        return $cached['content'];
     }
 
     /**
-     * @return array{content: string, generatedAt: float}|null
+     * Entries in an index's scope whose expiry date is later than the build's
+     * start, as `[timestamp, line needle]` pairs, soonest first, matched the
+     * way {@see removeEntry()} matches lines. That includes pending entries,
+     * and ones that expired while the build ran, which the build may already
+     * have listed. Over-including is harmless: a needle that isn't in the copy
+     * strips nothing.
+     *
+     * @return array{0: list<array{0: float, 1: string}>, 1: float|null} The
+     * expiries, and when to treat the copy as stale because more expiries
+     * exist than were recorded (null if all were).
+     */
+    private function findUpcomingExpiries(Site $site, ?Section $section, float $after): array
+    {
+        $query = Entry::find()
+            ->site($site)
+            ->status([Entry::STATUS_LIVE, Entry::STATUS_PENDING, Entry::STATUS_EXPIRED])
+            // ATOM carries its offset; a bare date string would be read in
+            // the site's timezone.
+            ->expiryDate('> ' . (new \DateTime())->setTimestamp((int) floor($after))->format(\DateTimeInterface::ATOM))
+            ->orderBy(['entries.expiryDate' => SORT_ASC])
+            ->limit(self::MAX_EXPIRIES + 1);
+
+        if ($section !== null) {
+            $query->sectionId($section->id);
+        }
+
+        $expiries = [];
+        foreach ($query->all() as $entry) {
+            $url = rtrim($entry->getUrl() ?? '', '/');
+            if ($url !== '' && $entry->expiryDate !== null) {
+                $expiries[] = [(float) $entry->expiryDate->getTimestamp(), "]({$url}.md)"];
+            }
+        }
+
+        if (count($expiries) > self::MAX_EXPIRIES) {
+            array_pop($expiries);
+
+            return [$expiries, $expiries[count($expiries) - 1][0]];
+        }
+
+        return [$expiries, null];
+    }
+
+    /**
+     * Leave out the lines of entries whose expiry date has passed, so they
+     * drop out at once instead of at the next rebuild. Only what is served
+     * changes, never the stored copy: writing it back here could overwrite a
+     * newer copy or an edit's {@see stripLines()}. {@see isStale()} counts a
+     * copy with a due expiry as stale, so the rebuild replaces it.
+     *
+     * @param array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null} $cached
+     * @return array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null}
+     */
+    private function applyDueExpiries(array $cached): array
+    {
+        if (!$this->hasDueExpiry($cached)) {
+            return $cached;
+        }
+
+        $now = microtime(true);
+        $due = array_filter($cached['expiries'], fn(array $expiry): bool => $expiry[0] <= $now);
+        $cached['expiries'] = array_values(array_filter($cached['expiries'], fn(array $expiry): bool => $expiry[0] > $now));
+        $cached['content'] = $this->withoutLines($cached['content'], array_column($due, 1));
+
+        return $cached;
+    }
+
+    /**
+     * @param array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null} $cached
+     */
+    private function hasDueExpiry(array $cached): bool
+    {
+        return $cached['expiries'] !== [] && $cached['expiries'][0][0] <= microtime(true);
+    }
+
+    /**
+     * @param string[] $needles
+     */
+    private function withoutLines(string $content, array $needles): string
+    {
+        $lines = array_filter(explode("\n", $content), function(string $line) use ($needles): bool {
+            foreach ($needles as $needle) {
+                if (str_contains($line, $needle)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * No expiry: the TTL decides when a copy is stale, not when it
+     * disappears, so there is always something to serve.
+     *
+     * @param array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null} $cached
+     */
+    private function writeCache(Site $site, ?Section $section, array $cached): void
+    {
+        Craft::$app->getCache()->set($this->getCacheKey($site, $section), $cached, 0);
+    }
+
+    /**
+     * A copy stored before expiries were recorded reads as having none; it
+     * is rebuilt within the cache TTL like any other.
+     *
+     * @return array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null}|null
      */
     private function readCache(Site $site, ?Section $section): ?array
     {
@@ -360,14 +588,26 @@ class IndexCacheService extends Component
             return null;
         }
 
-        return ['content' => $cached['content'], 'generatedAt' => (float) $cached['generatedAt']];
+        $expiries = [];
+        foreach (is_array($cached['expiries'] ?? null) ? $cached['expiries'] : [] as $expiry) {
+            if (is_array($expiry) && is_numeric($expiry[0] ?? null) && is_string($expiry[1] ?? null)) {
+                $expiries[] = [(float) $expiry[0], $expiry[1]];
+            }
+        }
+
+        return [
+            'content' => $cached['content'],
+            'generatedAt' => (float) $cached['generatedAt'],
+            'expiries' => $expiries,
+            'recheckAt' => is_numeric($cached['recheckAt'] ?? null) ? (float) $cached['recheckAt'] : null,
+        ];
     }
 
     /**
      * The stored copy, unless it has been waiting on a rebuild for longer
      * than {@see MAX_STALE_WAIT}.
      *
-     * @return array{content: string, generatedAt: float}|null
+     * @return array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null}|null
      */
     private function readServable(Site $site, ?Section $section): ?array
     {
@@ -394,7 +634,7 @@ class IndexCacheService extends Component
     /**
      * Record when this copy was first served stale, for {@see readServable()}.
      *
-     * @param array{content: string, generatedAt: float} $cached
+     * @param array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null} $cached
      */
     private function noteStaleServe(Site $site, ?Section $section, array $cached): void
     {
@@ -418,27 +658,52 @@ class IndexCacheService extends Component
             return;
         }
 
-        $lines = array_filter(
-            explode("\n", $cached['content']),
-            fn(string $line): bool => !str_contains($line, $needle),
-        );
+        // Under the build lock, so a build storing its copy, or another
+        // strip, can't land between the read and the write and have one
+        // undo the other. A build longer than the wait finishes first and
+        // may store the line again; markStale() has already made that copy
+        // stale, so the rebuild after it drops the line.
+        $mutex = Craft::$app->getMutex();
+        $lock = $this->getLockName($site, $section);
+        $locked = $mutex->acquire($lock, self::COLD_WAIT);
 
-        Craft::$app->getCache()->set($this->getCacheKey($site, $section), [
-            'content' => implode("\n", $lines),
-            'generatedAt' => $cached['generatedAt'],
-        ], 0);
+        try {
+            $cached = $this->readCache($site, $section);
+            if ($cached === null || !str_contains($cached['content'], $needle)) {
+                return;
+            }
+
+            $cached['content'] = $this->withoutLines($cached['content'], [$needle]);
+            $this->writeCache($site, $section, $cached);
+        } finally {
+            if ($locked) {
+                $mutex->release($lock);
+            }
+        }
     }
 
     /**
      * `/llms.txt` lists every section, so any marked change makes it stale;
      * a listing page only goes stale for changes to its own section.
      *
-     * @param array{content: string, generatedAt: float} $cached
+     * @param array{content: string, generatedAt: float, expiries: list<array{0: float, 1: string}>, recheckAt: float|null} $cached
      */
     private function isStale(array $cached, ?Section $section): bool
     {
         $ttl = LlmReady::getInstance()->getSettings()->cacheTtl;
         if ($cached['generatedAt'] + $ttl < microtime(true)) {
+            return true;
+        }
+
+        // An entry it lists has expired: served without that line until the
+        // rebuild replaces the copy.
+        if ($this->hasDueExpiry($cached)) {
+            return true;
+        }
+
+        // More entries expire than the copy recorded; past the last one it
+        // knows of, only a rebuild can say what drops out next.
+        if ($cached['recheckAt'] !== null && $cached['recheckAt'] <= microtime(true)) {
             return true;
         }
 
