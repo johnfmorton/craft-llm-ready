@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Accessibility
+
+Reviewed on 11 December 2026 against WCAG 2.2 AA, as set out in [ACCESSIBILITY.md](ACCESSIBILITY.md): a review of the control panel templates, scripts and stylesheets, an axe-core scan of each screen, keyboard testing, reflow at 320 pixels wide and contrast measured in the browser. Screen readers and speech input haven't been tested yet. This version fixes everything the review found:
+
+- The chart on the Analytics page can now be filtered from the keyboard. Its legend is a row of buttons that say whether they're selected, instead of part of the chart picture that only a mouse could use.
+- The chart now has a text alternative: a one-line summary that follows the view and filter, and a **Show the chart as a table** disclosure with the same numbers. Requests over time weren't available anywhere else.
+- The **Enabled**, **LLM Template** and **Label** controls in Section Settings are now named for their section and site, for example "Enabled for Blog on Default". Screen readers used to announce them as just "switch" or by their placeholder.
+- After **Run cache probe**, focus returns to the button or URL field instead of the top of the page, and the result is announced.
+- Nothing scrolls sideways at 320 pixels wide any more. On the Analytics page, the controls, stat cards and chart buttons wrap. On the settings page, each section table scrolls inside its own box. In the Cache check panel, **Run cache probe** is no longer cut off.
+- Small grey text in the Cache check panel and the stat card labels on the Analytics page now reach a contrast ratio of 4.5:1.
+- The Total, By Bot and By Type buttons now say which one is selected, and keyboard focus on them is no longer clipped.
+- The Analytics page now says so if new figures fail to load, instead of leaving the old ones looking current, and announces the new totals after a date range, site or filter change.
+- The edit link next to a page in Most Accessed Pages is now announced as "Edit entry: " and the path, not "✎", and is easier to hit (24 by 24 pixels).
+- Headings on the Analytics page no longer skip a level, and the decorative arrows in disclosures and the dashboard widget are no longer read out.
+- Links in help text on the settings page and in the CloudFront notice are now underlined, so they don't rely on colour alone.
+
 ## [1.16.3] - 2026-12-02
 
 ### Fixed
