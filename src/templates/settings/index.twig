@@ -15,11 +15,16 @@
 {% from _self import configWarning %}
 
 {% if hostDerivedSites ?? [] %}
+    {# Craft 6 doesn't style Craft 5's warning classes: use its callout. #}
+    {% if isCraft6 ?? false %}
+    <craft-callout variant="warning" style="display: block; margin-bottom: 24px;">
+    {% else %}
     <div class="warning with-icon" style="margin-bottom: 24px;">
+    {% endif %}
         {{ 'The base URL of {sites} comes from the `@web` alias, which Craft sets from each request’s Host header. LLM Ready won’t cache Markdown, `/llms.txt` or listing pages there, because a forged Host header would end up in every cached copy, so each request builds them. Set `@web` (in `config/general.php`) or give the site an absolute base URL to turn caching back on.'|t('llm-ready', {
             sites: hostDerivedSites|join(', '),
         })|md(inlineOnly=true) }}
-    </div>
+    {% if isCraft6 ?? false %}</craft-callout>{% else %}</div>{% endif %}
 {% endif %}
 
 {{ forms.lightswitchField({
@@ -50,7 +55,10 @@
    of instructions, the long explanation behind a "When is it unsafe?"
    disclosure, the lightswitch with a visible inline label, then the Cache
    check pane — distinct objects instead of one prose block. #}
+{# One wrapping element: Craft 6's <craft-field> slots only the first
+   top-level element of a field's input, and drops the rest from view. #}
 {% set uaDetectionHtml %}
+<div class="llm-ready-ua-field">
     <details class="llm-ready-unsafe">
         <summary><span class="llm-ready-caret" aria-hidden="true">▶</span> {{ 'When is it unsafe? (Cloudflare, Fastly, Varnish, Servd…)'|t('llm-ready') }}</summary>
         <p>{{ 'Shared caches don’t key on User-Agent, so a Markdown response generated for a bot can be stored and replayed to human visitors on the same URL. Any CDN or full-page cache (Blitz included) in front of the site makes this setting unsafe on canonical URLs. Use the cache check below if unsure.'|t('llm-ready') }}</p>
@@ -66,16 +74,17 @@
         }) }}
         <span id="enableUserAgentDetection-label" class="llm-ready-ua-switch__label">{{ 'Serve Markdown to known AI bots'|t('llm-ready') }}</span>
     </div>
-    {% if 'enableUserAgentDetection' in overridden %}
-        <p class="warning with-icon">{{ configWarning('enableUserAgentDetection', configFile) }}</p>
-    {% endif %}
 
     {% include 'llm-ready/_partials/cache-check' with cacheCheck only %}
+</div>
 {% endset %}
 
+{# The override note goes through the field's own warning, as on the other
+   fields, so Craft styles it on Craft 5 and Craft 6 alike. #}
 {{ forms.field({
     label: 'AI Bot User-Agent Detection',
     instructions: 'Serve Markdown on the **canonical** URL to known AI crawlers (GPTBot, ClaudeBot, etc.). Off by default — and keep it off behind a shared cache or CDN, where cached Markdown can reach real visitors.',
+    warning: 'enableUserAgentDetection' in overridden ? configWarning('enableUserAgentDetection', configFile) : null,
 }, uaDetectionHtml) }}
 
 {% css %}
@@ -116,10 +125,25 @@
     margin-top: 16px;
 }
 /* Links in grey help text differ from it by colour alone, so underline
-   them (WCAG 1.4.1). This stylesheet only loads on this settings page. */
+   them (WCAG 1.4.1). This stylesheet only loads on this settings page.
+   Craft 5 puts help text in .instructions; Craft 6 in a help-text slot. */
 .field .instructions a,
+.field [slot="help-text"] a,
 .llm-ready-note a {
     text-decoration: underline;
+}
+/* Read by screen readers, not shown. Defined here rather than relying on
+   the CP's own class, which differs between Craft versions. */
+.llm-ready-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
 }
 .llm-ready-table-scroll {
     overflow-x: auto;
@@ -444,12 +468,20 @@
                     <td>{{ siteInfo.site.name }}</td>
                     <td>
                         {% set toggleName = 'sectionSettings[' ~ sectionInfo.section.id ~ '][' ~ siteInfo.site.id ~ '][enabled]' %}
+                        {# A hidden label referenced by labelledBy, not an
+                           aria-label: Craft 6 puts containerAttributes on the
+                           <craft-switch> wrapper, while labelledBy reaches the
+                           focusable switch button on Craft 5 and Craft 6.
+                           aria-hidden stops it being read a second time as
+                           plain text; aria-labelledby still uses it. #}
+                        {% set toggleLabelId = 'llm-ready-enabled-' ~ sectionInfo.section.id ~ '-' ~ siteInfo.site.id %}
                         <div>
+                            <span id="{{ toggleLabelId }}" class="llm-ready-visually-hidden" aria-hidden="true">{{ 'Enabled for {section} on {site}'|t('llm-ready', rowContext) }}</span>
                             {{ forms.lightswitch({
                                 name: toggleName,
                                 on: siteInfo.enabled,
                                 small: true,
-                                containerAttributes: { aria: { label: 'Enabled for {section} on {site}'|t('llm-ready', rowContext) } },
+                                labelledBy: toggleLabelId,
                             }) }}
                         </div>
                     </td>

@@ -213,6 +213,9 @@ class LlmReady extends Plugin
             'configOverrides' => $configOverrides,
             // Craft 6 keeps config files in config/craft/.
             'configFile' => self::isCraft6() ? 'config/craft/llm-ready.php' : 'config/llm-ready.php',
+            // Craft 6 styles notices with its <craft-callout> component, not
+            // Craft 5's warning classes.
+            'isCraft6' => self::isCraft6(),
         ]);
     }
 
