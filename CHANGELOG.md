@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.4] - 2026-12-11
+
 ### Accessibility
 
 Reviewed on 11 December 2026 against WCAG 2.2 AA, as set out in [ACCESSIBILITY.md](ACCESSIBILITY.md): a review of the control panel templates, scripts and stylesheets, an axe-core scan of each screen, keyboard testing, reflow at 320 pixels wide and contrast measured in the browser. Screen readers and speech input haven't been tested yet. This version fixes everything the review found:
@@ -448,7 +450,8 @@ _These fixes were surfaced by an independent security review of the plugin. Than
 - Permission checks on all Markdown endpoints — logged-in users without view permission receive a 403
 - Template path traversal protection and XPath injection prevention
 
-[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.3...HEAD
+[Unreleased]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.4...HEAD
+[1.16.4]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.3...v1.16.4
 [1.16.3]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.2...v1.16.3
 [1.16.2]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.1...v1.16.2
 [1.16.1]: https://github.com/johnfmorton/craft-llm-ready/compare/v1.16.0...v1.16.1
