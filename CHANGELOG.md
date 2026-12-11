@@ -23,6 +23,12 @@ Reviewed on 11 December 2026 against WCAG 2.2 AA, as set out in [ACCESSIBILITY.m
 - Headings on the Analytics page no longer skip a level, and the decorative arrows in disclosures and the dashboard widget are no longer read out.
 - Links in help text on the settings page and in the CloudFront notice are now underlined, so they don't rely on colour alone.
 
+### Fixed
+
+- On Craft 6, the settings page now shows the **Serve Markdown to known AI bots** switch and the Cache check panel under **AI Bot User-Agent Detection**. Only the **When is it unsafe?** link appeared before, so the setting couldn't be changed from the control panel.
+- On Craft 6, the settings page is now spaced like Craft 6's own settings pages. Fields, headings and rules used to run together.
+- On Craft 6, the note that a setting is overridden in `config/craft/llm-ready.php`, and the notice about sites whose base URL comes from the request's Host header, are now shown as warnings instead of plain text.
+
 ## [1.16.3] - 2026-12-02
 
 ### Fixed
