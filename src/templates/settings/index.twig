@@ -14,10 +14,16 @@
 {%- endmacro %}
 {% from _self import configWarning %}
 
+{# Craft 6 renders this page inside a plain block with every margin zeroed,
+   so nothing is spaced. On Craft 6 the wrapper takes the layout Craft 6
+   gives its own settings pages (a grid with a 24px gap, like
+   <craft-field-group>); on Craft 5 it adds no styling. #}
+<div class="llm-ready-settings{% if isCraft6 ?? false %} llm-ready-settings--craft6{% endif %}">
+
 {% if hostDerivedSites ?? [] %}
     {# Craft 6 doesn't style Craft 5's warning classes: use its callout. #}
     {% if isCraft6 ?? false %}
-    <craft-callout variant="warning" style="display: block; margin-bottom: 24px;">
+    <craft-callout variant="warning">
     {% else %}
     <div class="warning with-icon" style="margin-bottom: 24px;">
     {% endif %}
@@ -39,7 +45,7 @@
 
 <hr>
 
-<h2>Detection Methods</h2>
+<h2 class="cp-h2">Detection Methods</h2>
 
 {{ forms.lightswitchField({
     label: 'Content Negotiation',
@@ -148,6 +154,30 @@
 .llm-ready-table-scroll {
     overflow-x: auto;
 }
+/* On the block rather than the h3: Craft 5 zeroes a first child's top
+   margin, and the h3 is the block's first child. */
+.llm-ready-section {
+    margin-top: 24px;
+}
+/* Craft 6 only: the spacing Craft 6 gives its own settings pages. Fields,
+   rules and headings are 24px apart (as in <craft-field-group>), a heading
+   sits 4px above its description, and a section's table 8px below its name. */
+.llm-ready-settings--craft6 {
+    display: grid;
+    gap: 24px;
+}
+.llm-ready-settings--craft6 > * {
+    min-width: 0;
+}
+.llm-ready-settings--craft6 .llm-ready-heading {
+    display: grid;
+    gap: 4px;
+}
+.llm-ready-settings--craft6 .llm-ready-section {
+    display: grid;
+    gap: 8px;
+    margin-top: 0;
+}
 .llm-ready-table-scroll > table {
     min-width: 480px;
 }
@@ -188,7 +218,7 @@
 
 <hr>
 
-<h2>Content Extraction</h2>
+<h2 class="cp-h2">Content Extraction</h2>
 
 {{ forms.textField({
     label: 'Content Selector',
@@ -249,7 +279,7 @@
 
 <hr>
 
-<h2>Response Headers</h2>
+<h2 class="cp-h2">Response Headers</h2>
 
 {{ forms.lightswitchField({
     label: 'X-Robots-Tag: noindex',
@@ -283,7 +313,7 @@
 
 <hr>
 
-<h2>Caching</h2>
+<h2 class="cp-h2">Caching</h2>
 
 {{ forms.textField({
     label: 'Cache TTL (seconds)',
@@ -300,7 +330,7 @@
 
 <hr>
 
-<h2>llms.txt</h2>
+<h2 class="cp-h2">llms.txt</h2>
 
 {{ forms.lightswitchField({
     label: 'Enable llms.txt',
@@ -363,7 +393,7 @@
 
 <hr>
 
-<h2>Listing Pages</h2>
+<h2 class="cp-h2">Listing Pages</h2>
 
 {{ forms.textField({
     label: 'Entries per Listing Page',
@@ -381,9 +411,10 @@
 
 <hr>
 
-<h2>Front Matter</h2>
-
-<p class="light">Overrides for the YAML front matter that appears at the top of each Markdown response.</p>
+<div class="llm-ready-heading">
+    <h2 class="cp-h2">Front Matter</h2>
+    <p class="light">Overrides for the YAML front matter that appears at the top of each Markdown response.</p>
+</div>
 
 {{ forms.textField({
     label: 'Title Field',
@@ -409,7 +440,7 @@
 
 <hr>
 
-<h2>Analytics</h2>
+<h2 class="cp-h2">Analytics</h2>
 
 {{ forms.lightswitchField({
     label: 'Enable Analytics',
@@ -436,11 +467,14 @@
 
 <hr>
 
-<h2>Section Settings</h2>
+<div class="llm-ready-heading">
+<h2 class="cp-h2">Section Settings</h2>
 <p class="light">Configure which sections serve Markdown output and optionally assign dedicated LLM templates. <strong>Label</strong> is the name used in <code>/llms.txt</code> and Markdown output. Leave blank to use the section name.</p>
+</div>
 
 {% for sectionInfo in sectionData %}
-    <h3 style="margin-top: 24px;">{{ sectionInfo.section.name }} <span class="light">({{ sectionInfo.type }})</span></h3>
+    <div class="llm-ready-section">
+    <h3>{{ sectionInfo.section.name }} <span class="light">({{ sectionInfo.type }})</span></h3>
 
     {# The scroll wrapper keeps a narrow screen from scrolling the whole
        page sideways (WCAG 1.4.10): only the table scrolls. Every row has
@@ -509,8 +543,10 @@
         </tbody>
     </table>
     </div>
+    </div>
 {% endfor %}
 
 {% if sectionData is empty %}
     <p class="zilch">No sections with URLs found.</p>
 {% endif %}
+</div>
