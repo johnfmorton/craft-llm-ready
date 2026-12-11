@@ -1,6 +1,6 @@
 # Accessibility statement
 
-This plugin is one of my plugins for Craft CMS. This statement covers all of them. It says what standard I work to, how I check against it, and how to tell me if something is hard or impossible to use.
+This plugin for Craft CMS is by John F Morton. This statement covers all of John's Craft CMS plugins, including this one, and "I" in it means John. It says what standard the plugins are built to, how they're checked against it, and how to report something that's hard or impossible to use.
 
 ## What this covers
 

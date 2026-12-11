@@ -5,6 +5,9 @@
 
 {% block content %}
 <div class="llm-ready-dashboard">
+    {# Read out by screen readers when the figures change after a date range,
+       site or filter change, or when loading them fails. #}
+    <div class="dashboard-status" id="dashboardStatus" role="status"></div>
 
     {% if not settings.enableAnalytics %}
         <div class="pane" style="padding: 24px; text-align: center;">
@@ -47,35 +50,46 @@
 
         <div class="stats-row">
             <div class="stat-card">
-                <h4>Total Requests</h4>
+                <div class="stat-label">Total Requests</div>
                 <div class="stat-value" id="totalRequests">{{ data.totalRequests|number_format }}</div>
             </div>
             <div class="stat-card">
-                <h4>Unique Bots</h4>
+                <div class="stat-label">Unique Bots</div>
                 <div class="stat-value" id="uniqueBots">{{ data.botBreakdown|length }}</div>
             </div>
             <div class="stat-card">
-                <h4>Content Types Served</h4>
+                <div class="stat-label">Content Types Served</div>
                 <div class="stat-value" id="contentTypes">{{ data.requestTypeBreakdown|length }}</div>
             </div>
         </div>
 
         <div class="dashboard-section">
             <div class="chart-header">
-                <h3>Requests Over Time</h3>
+                <h2>Requests Over Time</h2>
                 <span class="active-filter" id="activeFilter" style="display: none;">
                     Filtered: <strong id="activeFilterValue"></strong>
                     <button type="button" class="btn small" id="clearFilter">Clear</button>
                 </span>
-                <div class="chart-view-toggle" id="chartViewToggle">
-                    <button type="button" class="chart-toggle-btn active" data-view="total">Total</button>
-                    <button type="button" class="chart-toggle-btn" data-view="bot">By Bot</button>
-                    <button type="button" class="chart-toggle-btn" data-view="type">By Type</button>
+                <div class="chart-view-toggle" id="chartViewToggle" role="group" aria-label="Chart view">
+                    <button type="button" class="chart-toggle-btn active" data-view="total" aria-pressed="true">Total</button>
+                    <button type="button" class="chart-toggle-btn" data-view="bot" aria-pressed="false">By Bot</button>
+                    <button type="button" class="chart-toggle-btn" data-view="type" aria-pressed="false">By Type</button>
                 </div>
             </div>
+            {# The canvas is a picture of the data. dashboard.js keeps its
+               aria-label a one-line summary, the legend below is real buttons
+               so filtering works from the keyboard, and the table in the
+               disclosure has the numbers the chart draws. #}
             <div class="chart-container">
-                <canvas id="requestsChart"></canvas>
+                <canvas id="requestsChart" role="img" aria-label="Requests over time"></canvas>
             </div>
+            <div class="chart-legend" id="chartLegend" role="group" hidden></div>
+            <details class="chart-data" id="chartDataDetails">
+                <summary>Show the chart as a table</summary>
+                <div class="chart-data-scroll" role="region" tabindex="0" aria-label="Requests over time">
+                    <table class="data fullwidth" id="chartDataTable"></table>
+                </div>
+            </details>
         </div>
 
         {# Escape HTML-special characters as \uXXXX so a stored requestPath containing
@@ -86,7 +100,7 @@
 
         <div class="dashboard-grid">
             <div class="dashboard-section">
-                <h3>Bot Breakdown</h3>
+                <h2>Bot Breakdown</h2>
                 <table class="data fullwidth">
                     <thead>
                         <tr>
@@ -112,7 +126,7 @@
             </div>
 
             <div class="dashboard-section">
-                <h3>Request Types</h3>
+                <h2>Request Types</h2>
                 <table class="data fullwidth">
                     <thead>
                         <tr>
@@ -143,7 +157,7 @@
         </div>
 
         <div class="dashboard-section">
-            <h3>Most Accessed Pages</h3>
+            <h2>Most Accessed Pages</h2>
             <table class="data fullwidth">
                 <thead>
                     <tr>
@@ -174,7 +188,7 @@
                                 <td>
                                     <a href="{{ mdUrl }}" target="_blank" rel="noopener">{{ displayPath }}</a>
                                     {% if row.cpEditUrl %}
-                                        <a href="{{ row.cpEditUrl }}" target="_blank" rel="noopener" title="Edit entry" class="light" style="margin-left: 4px;">&#9998;</a>
+                                        <a href="{{ row.cpEditUrl }}" target="_blank" rel="noopener" title="Edit entry" aria-label="Edit entry: {{ displayPath }}" class="light edit-link"><span aria-hidden="true">&#9998;</span></a>
                                     {% endif %}
                                 </td>
                                 <td>{{ row.requestType }}</td>

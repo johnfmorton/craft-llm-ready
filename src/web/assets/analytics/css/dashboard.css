@@ -13,24 +13,54 @@
     margin: 0;
 }
 
+/* The link differs from the warning text by colour alone (WCAG 1.4.1). */
+.llm-ready-dashboard .cloudfront-notice a {
+    text-decoration: underline;
+}
+
+/* The pencil next to a page: at least 24px square to hit (WCAG 2.5.8). */
+.llm-ready-dashboard .edit-link {
+    display: inline-block;
+    min-width: 24px;
+    min-height: 24px;
+    margin-left: 2px;
+    line-height: 24px;
+    text-align: center;
+    vertical-align: middle;
+}
+
+.llm-ready-dashboard .dashboard-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
 .llm-ready-dashboard .stats-row {
     display: flex;
+    flex-wrap: wrap;
     gap: 24px;
     margin-bottom: 24px;
 }
 
 .llm-ready-dashboard .stat-card {
-    flex: 1;
+    flex: 1 1 10em;
     background: var(--ui-control-bg-color, #f3f7fc);
     border-radius: 8px;
     padding: 16px 20px;
 }
 
-.llm-ready-dashboard .stat-card h4 {
+/* Text colour, not the medium grey: on the card background the grey only
+   reaches 4.36:1 (WCAG 1.4.3 needs 4.5:1). */
+.llm-ready-dashboard .stat-card .stat-label {
     margin: 0 0 4px;
     font-size: 13px;
-    color: var(--medium-text-color, #8f98a3);
-    font-weight: normal;
+    color: var(--text-color, #3f4d5a);
 }
 
 .llm-ready-dashboard .stat-card .stat-value {
@@ -41,12 +71,14 @@
 
 .llm-ready-dashboard .chart-header {
     display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
     align-items: center;
     justify-content: space-between;
     margin-bottom: 12px;
 }
 
-.llm-ready-dashboard .chart-header h3 {
+.llm-ready-dashboard .chart-header h2 {
     margin: 0;
 }
 
@@ -98,14 +130,88 @@
     font-weight: 600;
 }
 
+/* Craft draws focus outside the element: a box-shadow ring in Craft 5, a
+   2px outline in Craft 6. The group's overflow: hidden clips it and the
+   next button paints over it, so only one edge shows. Pull both inside
+   the button: Craft 5's inset ring token (undefined in Craft 6, so no
+   shadow there) and a negative outline offset for Craft 6's outline. */
+.llm-ready-dashboard .chart-toggle-btn:focus-visible {
+    box-shadow: var(--focus-ring-inner, none);
+    outline-offset: -2px;
+    position: relative;
+    z-index: 1;
+}
+
 .llm-ready-dashboard .chart-container {
     position: relative;
     height: 300px;
+    margin-bottom: 12px;
+}
+
+/* The chart's legend, drawn as buttons so it can be used from the keyboard.
+   Each one filters the tables to that bot or type. */
+.llm-ready-dashboard .chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.llm-ready-dashboard .chart-legend[hidden] {
+    display: none;
+}
+
+.llm-ready-dashboard .chart-legend-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 24px;
+    padding: 2px 10px;
+    border: 1px solid var(--hairline-color, #e3e5e8);
+    border-radius: 12px;
+    background: transparent;
+    font-size: 12px;
+    color: var(--text-color, #3f4d5a);
+    cursor: pointer;
+}
+
+.llm-ready-dashboard .chart-legend-btn[aria-pressed="true"] {
+    background: var(--ui-control-bg-color, #f3f7fc);
+    font-weight: 600;
+}
+
+/* Another item is filtered on, so this one is drawn grey in the chart. */
+.llm-ready-dashboard .chart-legend-btn.is-dimmed {
+    color: var(--medium-text-color, #596673);
+}
+
+.llm-ready-dashboard .chart-legend-swatch {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+}
+
+.llm-ready-dashboard .chart-data {
     margin-bottom: 24px;
+}
+
+.llm-ready-dashboard .chart-data > summary {
+    cursor: pointer;
+}
+
+.llm-ready-dashboard .chart-data-scroll {
+    overflow-x: auto;
+    max-height: 400px;
+    overflow-y: auto;
+    margin-top: 8px;
 }
 
 .llm-ready-dashboard .dashboard-controls {
     display: flex;
+    flex-wrap: wrap;
     gap: 12px;
     margin-bottom: 24px;
     align-items: center;
@@ -115,8 +221,13 @@
     margin-bottom: 32px;
 }
 
-.llm-ready-dashboard .dashboard-section h3 {
+/* h2 under the page's h1, so the outline doesn't skip a level, drawn at
+   the size the CP gives an h3. */
+.llm-ready-dashboard .dashboard-section h2 {
     margin-bottom: 12px;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.2;
 }
 
 .llm-ready-dashboard .dashboard-grid {

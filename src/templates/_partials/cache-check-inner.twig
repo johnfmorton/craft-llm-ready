@@ -106,7 +106,7 @@
             </span>
         {% endif %}
         <details class="llm-ready-details">
-            <summary><span class="llm-ready-caret">▶</span> {{ 'About this environment ({env})'|t('llm-ready', { env: currentEnv }) }}</summary>
+            <summary><span class="llm-ready-caret" aria-hidden="true">▶</span> {{ 'About this environment ({env})'|t('llm-ready', { env: currentEnv }) }}</summary>
             <p>
                 {% if findings|length %}
                     {{ 'Proxy or page-cache evidence was found on this request — it is listed above.'|t('llm-ready') }}
@@ -141,7 +141,7 @@
             {% endif %}
         </details>
         <details class="llm-ready-details">
-            <summary><span class="llm-ready-caret">▶</span> {{ 'How the probe works'|t('llm-ready') }}</summary>
+            <summary><span class="llm-ready-caret" aria-hidden="true">▶</span> {{ 'How the probe works'|t('llm-ready') }}</summary>
             <p>
                 {{ 'Requests the URL twice with a browser User-Agent and checks the second response for cache evidence'|t('llm-ready') }}
                 (<code>Age</code>, <code>X-Cache</code>, <code>CF-Cache-Status</code>).

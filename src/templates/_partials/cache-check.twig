@@ -15,6 +15,9 @@
 <div class="llm-ready-cache-pane">
     {% include 'llm-ready/_partials/cache-check-inner' with _context only %}
 </div>
+{# Outside the pane, so a probe replacing the pane's contents doesn't
+   remove it: screen readers announce what is written here. #}
+<div class="llm-ready-probe-status" role="status"></div>
 
 {% css %}
 .llm-ready-cache-pane {
@@ -23,6 +26,21 @@
     border-radius: 5px;
     background: #f9fbfd;
     overflow: hidden;
+}
+
+/* Read out by screen readers, not shown: the result is visible in the
+   pane already. Defined here rather than relying on the CP's own
+   visually-hidden class, so it holds on every Craft version. */
+.llm-ready-probe-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
 }
 
 /* Quiet header: nothing found. */
@@ -38,7 +56,8 @@
     font-weight: 700;
     letter-spacing: .04em;
     text-transform: uppercase;
-    color: #758391;
+    /* #758391 in the design; darkened to reach 4.5:1 on the pane (WCAG 1.4.3). */
+    color: #596673;
 }
 .llm-ready-cache-pane__status {
     display: inline-flex;
@@ -109,13 +128,15 @@
 }
 .llm-ready-probe-row {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
 }
 .has-evidence .llm-ready-probe-row {
     margin-bottom: 14px;
 }
 .llm-ready-probe-row .llm-ready-probe-url {
-    flex: 1;
+    flex: 1 1 12em;
+    min-width: 0;
 }
 .llm-ready-probe-row .llm-ready-probe-btn {
     flex: none;
@@ -125,7 +146,7 @@
     font-weight: 700;
     letter-spacing: .04em;
     text-transform: uppercase;
-    color: #758391;
+    color: #596673;
     margin-bottom: 8px;
 }
 .llm-ready-evidence__list {
@@ -170,7 +191,8 @@
 .llm-ready-probe-message.is-caveat {
     margin-top: 12px;
     font-size: 12.5px;
-    color: #8b96a2;
+    /* #8b96a2 in the design; darkened to reach 4.5:1 (WCAG 1.4.3). */
+    color: #596673;
 }
 .llm-ready-probe-message.is-error {
     color: #cf1124;
@@ -184,7 +206,7 @@
 .llm-ready-probe-meta {
     display: block;
     font-size: 12px;
-    color: #8b96a2;
+    color: #596673;
 }
 /* Stacked: meta, then the two disclosures (8px after the meta line, 6px
    between them). */
@@ -249,23 +271,52 @@
         return;
     }
 
+    var statusEl = pane.nextElementSibling;
+
+    function announce(text) {
+        if (statusEl && statusEl.classList.contains('llm-ready-probe-status')) {
+            statusEl.textContent = text;
+        }
+    }
+
     // Handlers are delegated to the pane because a probe replaces its
     // entire contents (the header can change state).
-    function runProbe() {
+    function runProbe(focusSelector) {
         var btn = pane.querySelector('.llm-ready-probe-btn');
         var urlInput = pane.querySelector('.llm-ready-probe-url');
         if (!btn || !urlInput || btn.classList.contains('loading')) {
             return;
         }
         btn.classList.add('loading');
+        announce({{ 'Running the cache probe…'|t('llm-ready')|json_encode|raw }});
 
         Craft.sendActionRequest('POST', 'llm-ready/cache-check/probe', {
             data: {url: urlInput.value},
         })
             .then(function(response) {
                 pane.innerHTML = response.data.html;
+
+                // The control that started the probe was replaced with the
+                // rest of the pane: put focus back on its replacement.
+                var next = pane.querySelector(focusSelector);
+                if (next) {
+                    next.focus();
+                }
+
+                var parts = [];
+                var title = pane.querySelector('.llm-ready-cache-pane__banner-title');
+                var message = pane.querySelector('.llm-ready-probe-message');
+                if (title) {
+                    parts.push(title.textContent.trim());
+                }
+                if (message) {
+                    parts.push(message.textContent.trim());
+                }
+                announce(parts.join(' ') || {{ 'The cache probe finished.'|t('llm-ready')|json_encode|raw }});
             })
             .catch(function() {
+                // Craft's notification announces the error itself.
+                announce('');
                 Craft.cp.displayError({{ 'The cache probe failed to run.'|t('llm-ready')|json_encode|raw }});
                 btn.classList.remove('loading');
             });
@@ -273,7 +324,7 @@
 
     pane.addEventListener('click', function(event) {
         if (event.target.closest('.llm-ready-probe-btn')) {
-            runProbe();
+            runProbe('.llm-ready-probe-btn');
         }
     });
 
@@ -282,7 +333,7 @@
     pane.addEventListener('keydown', function(event) {
         if (event.key === 'Enter' && event.target.closest('.llm-ready-probe-url')) {
             event.preventDefault();
-            runProbe();
+            runProbe('.llm-ready-probe-url');
         }
     });
 })();

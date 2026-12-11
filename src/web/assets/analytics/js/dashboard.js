@@ -40,8 +40,10 @@
                 clearFilters();
                 toggleContainer.querySelectorAll('.chart-toggle-btn').forEach(function(b) {
                     b.classList.remove('active');
+                    b.setAttribute('aria-pressed', 'false');
                 });
                 btn.classList.add('active');
+                btn.setAttribute('aria-pressed', 'true');
                 renderChart();
             });
         }
@@ -62,11 +64,34 @@
             });
         }
 
+        var legend = document.getElementById('chartLegend');
+        if (legend) {
+            legend.addEventListener('click', function(e) {
+                var btn = e.target.closest('.chart-legend-btn');
+                if (btn) {
+                    toggleFilter(btn.getAttribute('data-label'));
+                }
+            });
+        }
+
+        // The table is built when it's first opened, so a long range doesn't
+        // add hundreds of rows nobody looks at.
+        var dataDetails = document.getElementById('chartDataDetails');
+        if (dataDetails) {
+            dataDetails.addEventListener('toggle', updateChartTable);
+        }
+
         var clearBtn = document.getElementById('clearFilter');
         if (clearBtn) {
             clearBtn.addEventListener('click', function() {
                 clearFilters();
                 restoreUnfilteredTables();
+                // Clear hides itself; move focus to the legend rather than
+                // letting it fall back to the top of the page.
+                var firstLegendBtn = document.querySelector('#chartLegend .chart-legend-btn');
+                if (firstLegendBtn) {
+                    firstLegendBtn.focus();
+                }
             });
         }
     }
@@ -75,6 +100,54 @@
         activeFilters = [];
         filterType = null;
         updateFilterIndicator();
+    }
+
+    // Write a message for screen readers. Cleared first, so the same message
+    // twice in a row is still read out.
+    function announce(text) {
+        var el = document.getElementById('dashboardStatus');
+        if (!el) return;
+        el.textContent = '';
+        window.setTimeout(function() { el.textContent = text; }, 50);
+    }
+
+    function requestData(params) {
+        // Let Craft build the query string. When the CP runs without PATH_INFO
+        // the action URL already carries a `?p=` param, so concatenating our
+        // own '?' produced a second one and the request 404'd.
+        return fetch(Craft.getActionUrl('llm-ready/analytics/data', params.toString()), {
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+        }).then(function(response) {
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status);
+            }
+            return response.json();
+        });
+    }
+
+    // The figures on screen are still the previous ones, so say so rather
+    // than leave them looking like the answer to the new selection.
+    function showLoadError(err) {
+        console.error('Failed to fetch analytics data:', err);
+        var message = 'Couldn’t load the analytics. The figures shown are from before your change.';
+        if (window.Craft && Craft.cp && Craft.cp.displayError) {
+            Craft.cp.displayError(message);
+        } else {
+            announce(message);
+        }
+    }
+
+    function describeSelection() {
+        var rangeSelect = document.getElementById('dateRange');
+        var siteSelect = document.getElementById('siteSelect');
+        var text = rangeSelect ? rangeSelect.options[rangeSelect.selectedIndex].text : '';
+        if (siteSelect) {
+            text += ', ' + siteSelect.options[siteSelect.selectedIndex].text;
+        }
+        return text;
     }
 
     function fetchData() {
@@ -87,23 +160,14 @@
             params.set('siteId', siteId);
         }
 
-        // Let Craft build the query string. When the CP runs without PATH_INFO
-        // the action URL already carries a `?p=` param, so concatenating our
-        // own '?' produced a second one and the request 404'd.
-        fetch(Craft.getActionUrl('llm-ready/analytics/data', params.toString()), {
-            headers: {
-                'Accept': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-            },
-        })
-        .then(function(response) { return response.json(); })
+        requestData(params)
         .then(function(data) {
             currentData = data;
             updateDashboard(data);
+            announce('Showing ' + describeSelection() + ': '
+                + (parseInt(data.totalRequests, 10) || 0).toLocaleString() + ' requests.');
         })
-        .catch(function(err) {
-            console.error('Failed to fetch analytics data:', err);
-        });
+        .catch(showLoadError);
     }
 
     function fetchFilteredTables() {
@@ -122,30 +186,22 @@
             params.set('requestType', activeFilters.join(','));
         }
 
-        // Let Craft build the query string. When the CP runs without PATH_INFO
-        // the action URL already carries a `?p=` param, so concatenating our
-        // own '?' produced a second one and the request 404'd.
-        fetch(Craft.getActionUrl('llm-ready/analytics/data', params.toString()), {
-            headers: {
-                'Accept': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-            },
-        })
-        .then(function(response) { return response.json(); })
+        requestData(params)
         .then(function(data) {
             // Update only tables and stats — chart stays as-is
             updateStats(data);
             updateBotTable(data.botBreakdown);
             updateTypeTable(data.requestTypeBreakdown);
             updatePagesTable(data.mostAccessedPages);
+            announce('Tables filtered to ' + activeFilters.join(', ') + ': '
+                + (parseInt(data.totalRequests, 10) || 0).toLocaleString() + ' requests.');
         })
-        .catch(function(err) {
-            console.error('Failed to fetch filtered data:', err);
-        });
+        .catch(showLoadError);
     }
 
     function restoreUnfilteredTables() {
         if (!currentData) return;
+        announce('Filter cleared: ' + (parseInt(currentData.totalRequests, 10) || 0).toLocaleString() + ' requests.');
         updateStats(currentData);
         updateBotTable(currentData.botBreakdown);
         updateTypeTable(currentData.requestTypeBreakdown);
@@ -209,6 +265,9 @@
         } else {
             chart = new Chart(ctx, chartConfig);
         }
+
+        renderLegend();
+        updateChartText();
     }
 
     function buildChartConfig() {
@@ -312,61 +371,7 @@
                 responsive: true,
                 maintainAspectRatio: false,
                 plugins: {
-                    legend: {
-                        display: true,
-                        position: 'bottom',
-                        onHover: function(event) {
-                            event.native.target.style.cursor = 'pointer';
-                        },
-                        onLeave: function(event) {
-                            event.native.target.style.cursor = 'default';
-                        },
-                        labels: {
-                            usePointStyle: true,
-                            pointStyle: 'rectRounded',
-                            padding: 16,
-                            font: { size: 11 },
-                            generateLabels: function(chart) {
-                                var datasets = chart.data.datasets;
-                                return datasets.map(function(ds, i) {
-                                    var isSelected = activeFilters.length === 0 || activeFilters.indexOf(ds.label) > -1;
-                                    return {
-                                        text: ds.label,
-                                        fillStyle: isSelected ? ds._originalBg : GRAY.bg,
-                                        strokeStyle: isSelected ? ds._originalBorder : GRAY.border,
-                                        lineWidth: 1,
-                                        hidden: false,
-                                        datasetIndex: i,
-                                        fontColor: isSelected ? '#3f4d5a' : 'rgba(150, 150, 150, 0.6)',
-                                    };
-                                });
-                            },
-                        },
-                        onClick: function(e, legendItem) {
-                            var clickedLabel = legendItem.text;
-                            filterType = currentView;
-
-                            var idx = activeFilters.indexOf(clickedLabel);
-                            if (idx > -1) {
-                                activeFilters.splice(idx, 1);
-                            } else {
-                                activeFilters.push(clickedLabel);
-                            }
-
-                            if (activeFilters.length === 0) {
-                                filterType = null;
-                            }
-
-                            applyChartFilterStyles();
-                            updateFilterIndicator();
-
-                            if (activeFilters.length > 0) {
-                                fetchFilteredTables();
-                            } else {
-                                restoreUnfilteredTables();
-                            }
-                        },
-                    },
+                    legend: { display: false },
                 },
                 scales: {
                     y: {
@@ -403,6 +408,158 @@
         });
 
         chart.update();
+        syncLegendState();
+        updateChartText();
+    }
+
+    // Add or remove one bot or type from the filter. Called by the legend
+    // buttons below the chart.
+    function toggleFilter(label) {
+        filterType = currentView;
+
+        var idx = activeFilters.indexOf(label);
+        if (idx > -1) {
+            activeFilters.splice(idx, 1);
+        } else {
+            activeFilters.push(label);
+        }
+
+        if (activeFilters.length === 0) {
+            filterType = null;
+        }
+
+        applyChartFilterStyles();
+        updateFilterIndicator();
+
+        if (activeFilters.length > 0) {
+            fetchFilteredTables();
+        } else {
+            restoreUnfilteredTables();
+        }
+    }
+
+    // Draw the legend as buttons, one for each dataset in the stacked
+    // views. Rebuilt only when the chart's datasets change; a filter change
+    // updates the existing buttons, so keyboard focus stays where it is.
+    function renderLegend() {
+        var legend = document.getElementById('chartLegend');
+        if (!legend) return;
+        clearElement(legend);
+
+        if (currentView === 'total' || !chart) {
+            legend.hidden = true;
+            return;
+        }
+
+        legend.setAttribute('aria-label', currentView === 'bot' ? 'Filter by bot' : 'Filter by type');
+        chart.data.datasets.forEach(function(ds) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'chart-legend-btn';
+            btn.setAttribute('data-label', ds.label);
+
+            var swatch = document.createElement('span');
+            swatch.className = 'chart-legend-swatch';
+            swatch.setAttribute('aria-hidden', 'true');
+            btn.appendChild(swatch);
+            btn.appendChild(document.createTextNode(ds.label));
+            legend.appendChild(btn);
+        });
+        legend.hidden = chart.data.datasets.length === 0;
+        syncLegendState();
+    }
+
+    function syncLegendState() {
+        var legend = document.getElementById('chartLegend');
+        if (!legend || !chart) return;
+
+        var hasFilter = activeFilters.length > 0;
+        var byLabel = {};
+        chart.data.datasets.forEach(function(ds) { byLabel[ds.label] = ds; });
+
+        legend.querySelectorAll('.chart-legend-btn').forEach(function(btn) {
+            var label = btn.getAttribute('data-label');
+            var ds = byLabel[label];
+            var isSelected = activeFilters.indexOf(label) > -1;
+            var isShown = !hasFilter || isSelected;
+            btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+            btn.classList.toggle('is-dimmed', !isShown);
+            var swatch = btn.firstChild;
+            if (ds && swatch) {
+                swatch.style.backgroundColor = isShown ? ds._originalBg : GRAY.bg;
+                swatch.style.borderColor = isShown ? ds._originalBorder : GRAY.border;
+            }
+        });
+    }
+
+    // Keep the chart's text alternatives in step with what it draws: a
+    // one-line summary as the canvas's name, and the table, if it's open.
+    function updateChartText() {
+        var canvas = document.getElementById('requestsChart');
+        if (canvas && chart) {
+            var labels = chart.data.labels || [];
+            var total = 0;
+            chart.data.datasets.forEach(function(ds) {
+                ds.data.forEach(function(v) { total += v || 0; });
+            });
+            var summary;
+            if (labels.length === 0) {
+                summary = 'Requests over time: no data yet.';
+            } else {
+                var view = currentView === 'bot' ? ', by bot' : (currentView === 'type' ? ', by type' : '');
+                summary = 'Bar chart of requests per day' + view + ', ' + labels[0] + ' to ' + labels[labels.length - 1]
+                    + ': ' + total.toLocaleString() + ' requests'
+                    + (activeFilters.length ? ' for ' + activeFilters.join(', ') : '')
+                    + '. The numbers are in the table below the chart.';
+            }
+            canvas.setAttribute('aria-label', summary);
+        }
+        updateChartTable();
+    }
+
+    function updateChartTable() {
+        var details = document.getElementById('chartDataDetails');
+        var table = document.getElementById('chartDataTable');
+        if (!details || !table || !details.open || !chart) return;
+        clearElement(table);
+
+        var hasFilter = activeFilters.length > 0;
+        var datasets = chart.data.datasets.filter(function(ds) {
+            return !hasFilter || activeFilters.indexOf(ds.label) > -1;
+        });
+        var labels = chart.data.labels || [];
+
+        var thead = document.createElement('thead');
+        var headRow = document.createElement('tr');
+        var headings = ['Date'].concat(datasets.map(function(ds) { return ds.label; }));
+        headings.forEach(function(text) {
+            var th = document.createElement('th');
+            th.scope = 'col';
+            th.textContent = text;
+            headRow.appendChild(th);
+        });
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+
+        var tbody = document.createElement('tbody');
+        if (labels.length === 0) {
+            tbody.appendChild(emptyRow(headings.length));
+        }
+        labels.forEach(function(date, i) {
+            var tr = document.createElement('tr');
+            var th = document.createElement('th');
+            th.scope = 'row';
+            th.textContent = date;
+            tr.appendChild(th);
+            datasets.forEach(function(ds) {
+                var td = document.createElement('td');
+                var v = ds._originalData ? ds._originalData[i] : ds.data[i];
+                td.textContent = (v || 0).toLocaleString();
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
     }
 
     function updateFilterIndicator() {
@@ -524,9 +681,12 @@
                 editLink.target = '_blank';
                 editLink.rel = 'noopener';
                 editLink.title = 'Edit entry';
-                editLink.className = 'light';
-                editLink.style.marginLeft = '4px';
-                editLink.textContent = '\u270E';
+                editLink.setAttribute('aria-label', 'Edit entry: ' + mdLink.textContent);
+                editLink.className = 'light edit-link';
+                var pencil = document.createElement('span');
+                pencil.setAttribute('aria-hidden', 'true');
+                pencil.textContent = '\u270E';
+                editLink.appendChild(pencil);
                 container.appendChild(editLink);
             }
 

@@ -52,7 +52,7 @@
    check pane — distinct objects instead of one prose block. #}
 {% set uaDetectionHtml %}
     <details class="llm-ready-unsafe">
-        <summary><span class="llm-ready-caret">▶</span> {{ 'When is it unsafe? (Cloudflare, Fastly, Varnish, Servd…)'|t('llm-ready') }}</summary>
+        <summary><span class="llm-ready-caret" aria-hidden="true">▶</span> {{ 'When is it unsafe? (Cloudflare, Fastly, Varnish, Servd…)'|t('llm-ready') }}</summary>
         <p>{{ 'Shared caches don’t key on User-Agent, so a Markdown response generated for a bot can be stored and replayed to human visitors on the same URL. Any CDN or full-page cache (Blitz included) in front of the site makes this setting unsafe on canonical URLs. Use the cache check below if unsure.'|t('llm-ready') }}</p>
     </details>
 
@@ -114,6 +114,18 @@
     align-items: center;
     gap: 10px;
     margin-top: 16px;
+}
+/* Links in grey help text differ from it by colour alone, so underline
+   them (WCAG 1.4.1). This stylesheet only loads on this settings page. */
+.field .instructions a,
+.llm-ready-note a {
+    text-decoration: underline;
+}
+.llm-ready-table-scroll {
+    overflow-x: auto;
+}
+.llm-ready-table-scroll > table {
+    min-width: 480px;
 }
 .llm-ready-ua-switch__label {
     font-size: 14px;
@@ -276,7 +288,7 @@
     on: settings.enableLlmsTxt,
 }) }}
 
-<p class="light">Site Title and Site Description accept plain text, or a Craft object template with the site available as <code>site</code>. A template can read a field that content editors manage — on a global set, e.g. <code>{{ '{{ siteInfo.llmTitle }}' }}</code>, or on a Single, e.g. <code>{{ "{{ craft.entries.section('siteInfo').site(site).one().llmDescription ?? '' }}" }}</code> — so the value lives in content rather than project config and can differ per site. See <a href="https://github.com/johnfmorton/craft-llm-ready/blob/main/DOCUMENTATION.md#letting-editors-manage-the-site-title-and-description">Letting editors manage the site title and description</a>.</p>
+<p class="light llm-ready-note">Site Title and Site Description accept plain text, or a Craft object template with the site available as <code>site</code>. A template can read a field that content editors manage — on a global set, e.g. <code>{{ '{{ siteInfo.llmTitle }}' }}</code>, or on a Single, e.g. <code>{{ "{{ craft.entries.section('siteInfo').site(site).one().llmDescription ?? '' }}" }}</code> — so the value lives in content rather than project config and can differ per site. See <a href="https://github.com/johnfmorton/craft-llm-ready/blob/main/DOCUMENTATION.md#letting-editors-manage-the-site-title-and-description">Letting editors manage the site title and description</a>.</p>
 
 {{ forms.textField({
     label: 'Site Title',
@@ -406,6 +418,11 @@
 {% for sectionInfo in sectionData %}
     <h3 style="margin-top: 24px;">{{ sectionInfo.section.name }} <span class="light">({{ sectionInfo.type }})</span></h3>
 
+    {# The scroll wrapper keeps a narrow screen from scrolling the whole
+       page sideways (WCAG 1.4.10): only the table scrolls. Every row has
+       controls, and tabbing to one scrolls it into view, so the wrapper
+       needs no tab stop of its own. #}
+    <div class="llm-ready-table-scroll">
     <table class="data fullwidth">
         <thead>
             {# Explicit widths keep every section's table aligned — each is a
@@ -420,6 +437,9 @@
         </thead>
         <tbody>
             {% for siteInfo in sectionInfo.sites %}
+                {# Each control sits in a table cell with no label of its own,
+                   so it gets one naming its column, section and site. #}
+                {% set rowContext = { section: sectionInfo.section.name, site: siteInfo.site.name } %}
                 <tr>
                     <td>{{ siteInfo.site.name }}</td>
                     <td>
@@ -429,6 +449,7 @@
                                 name: toggleName,
                                 on: siteInfo.enabled,
                                 small: true,
+                                containerAttributes: { aria: { label: 'Enabled for {section} on {site}'|t('llm-ready', rowContext) } },
                             }) }}
                         </div>
                     </td>
@@ -438,6 +459,7 @@
                             name: templateName,
                             value: siteInfo.llmTemplate,
                             placeholder: 'e.g., _llm/blog',
+                            inputAttributes: { aria: { label: 'LLM Template for {section} on {site}'|t('llm-ready', rowContext) } },
                         }) }}
                     </td>
                     <td>
@@ -447,12 +469,14 @@
                             value: siteInfo.label,
                             placeholder: sectionInfo.section.name,
                             maxlength: 255,
+                            inputAttributes: { aria: { label: 'Label for {section} on {site}'|t('llm-ready', rowContext) } },
                         }) }}
                     </td>
                 </tr>
             {% endfor %}
         </tbody>
     </table>
+    </div>
 {% endfor %}
 
 {% if sectionData is empty %}
